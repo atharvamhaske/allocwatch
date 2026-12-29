@@ -12,6 +12,8 @@ export type Run = {
   benchmarks: number;
   regressed: number;
   leaked: number;
+  /** Static analysis findings that are not on base. */
+  findings: number;
 };
 
 export type Repo = { name: string; createdAt: string; runs: number; lastRun: Run | null };

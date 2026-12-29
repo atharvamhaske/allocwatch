@@ -159,8 +159,8 @@ function Trend({ repo, benchmarks }: { repo: string; benchmarks: Benchmark[] }) 
             hrefFor={(id) => runHref(repo, id)}
           />
           <p className="mt-4 text-[13px] leading-[1.6] text-faint">
-            Each point is the head commit of one run, in the order the server received them. The filled points
-            failed the check.
+            Each point is the head commit of one run, in the order the server received them. This benchmark
+            regressed at the filled points.
           </p>
         </div>
       )}
@@ -223,9 +223,10 @@ function Runs({ repo, first }: { repo: string; first: RunPage }) {
 }
 
 function runNote(run: Run): string {
-  if (run.verdict === "skipped") return "no benchmarks";
+  if (run.verdict === "skipped") return "nothing to compare";
   const bad = [];
   if (run.regressed > 0) bad.push(`${run.regressed} of ${plural(run.benchmarks, "benchmark")} regressed`);
   if (run.leaked > 0) bad.push(`${plural(run.leaked, "package")} ${run.leaked === 1 ? "leaks" : "leak"}`);
-  return bad.join(", ") || plural(run.benchmarks, "benchmark");
+  if (run.findings > 0) bad.push(plural(run.findings, "new finding"));
+  return bad.join(", ") || (run.benchmarks > 0 ? plural(run.benchmarks, "benchmark") : "no benchmarks");
 }
