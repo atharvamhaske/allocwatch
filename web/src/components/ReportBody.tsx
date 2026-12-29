@@ -380,7 +380,7 @@ function NextSteps({ report }: { report: Report }) {
         <>
           <p className={cn(body, "mt-9 text-[14px]")}>
             If you have{" "}
-            <a className={link} href="https://gofunc.xyz">
+            <a className={cn(link, "underline")} href="https://gofunc.xyz">
               gofunc
             </a>
             , these run on the machine that wrote the report. A coding agent can make the same call through its MCP

@@ -115,7 +115,7 @@ export function CopyButton({ text, label, onFail }: { text: string; label: strin
   );
 }
 
-/** A shell command with a copy button. Long commands wrap, so nothing hides past the edge. */
+/** A shell command with a copy button. It wraps between flags, so nothing hides past the edge. */
 export function Command({ title, text, className }: { title: string; text: string; className?: string }) {
   const code = useRef<HTMLElement>(null);
 
@@ -131,7 +131,17 @@ export function Command({ title, text, className }: { title: string; text: strin
         <CopyButton text={text} label={title} onFail={select} />
       </figcaption>
       <pre className="whitespace-pre-wrap px-4 py-3.5 font-mono text-[12.5px] leading-[1.75] text-ink [overflow-wrap:anywhere]">
-        <code ref={code}>{text}</code>
+        <code ref={code}>
+          {text.split(/(\s+)/).map((word, i) =>
+            i % 2 === 1 ? (
+              word
+            ) : (
+              <span key={i} className="inline-block max-w-full">
+                {word}
+              </span>
+            ),
+          )}
+        </code>
       </pre>
     </figure>
   );
