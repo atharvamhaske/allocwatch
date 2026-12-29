@@ -26,7 +26,7 @@ export function TrendChart({
   hrefFor?: (runId: number) => string;
 }) {
   const box = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(640);
+  const [width, setWidth] = useState(0);
   const [picked, setPicked] = useState<number | null>(null);
 
   useEffect(() => {
@@ -95,7 +95,12 @@ export function TrendChart({
         onKeyDown={onKey}
         className={cn("mt-2 touch-pan-y rounded-md", focusRing)}
       >
-        <svg aria-hidden width="100%" height={HEIGHT} className="block overflow-visible font-mono text-[11px]">
+        <svg
+          aria-hidden
+          width="100%"
+          height={HEIGHT}
+          className={cn("block overflow-visible font-mono text-[11px]", width === 0 && "invisible")}
+        >
           {[0, top / 2, top].map((tick) => (
             <g key={tick}>
               <line x1={PAD.left} x2={width - PAD.right} y1={y(tick)} y2={y(tick)} className="stroke-line" />
