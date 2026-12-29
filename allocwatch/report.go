@@ -104,6 +104,8 @@ func WriteReport(w io.Writer, in ReportInput) (bool, error) {
 		status := c.Status
 		if c.Failed() {
 			status = "regressed"
+		} else if c.Noisy() {
+			status = "noisy"
 		}
 		fmt.Fprintf(w, "%-40s %-28s %12s %12s %12s %12s %s\n",
 			trimField(c.Package, 40),
@@ -152,6 +154,9 @@ func WriteReport(w io.Writer, in ReportInput) (bool, error) {
 
 	for _, note := range addedRemovedNotes(cmps) {
 		fmt.Fprintln(w, note)
+	}
+	for _, line := range noisyNotes(cmps) {
+		fmt.Fprintln(w, line)
 	}
 	for _, pkg := range in.SkippedLeak {
 		fmt.Fprintf(w, "Leak check skipped for %s: package already has TestMain.\n", pkg)
@@ -275,6 +280,22 @@ func addedRemovedNotes(cmps []BenchCompare) []string {
 			notes = append(notes, fmt.Sprintf("Added benchmark %s %s (no base result to compare).", c.Package, c.Name))
 		case "removed":
 			notes = append(notes, fmt.Sprintf("Removed benchmark %s %s (not treated as a regression).", c.Package, c.Name))
+		}
+	}
+	return notes
+}
+
+func noisyNotes(cmps []BenchCompare) []string {
+	var notes []string
+	for _, c := range cmps {
+		if !c.Noisy() {
+			continue
+		}
+		for _, ch := range []MetricChange{c.Allocs, c.Bytes} {
+			if ch.Unsettled {
+				notes = append(notes, fmt.Sprintf("Noisy benchmark %s %s: %s varies too much between runs to call it a regression (%s).",
+					c.Package, c.Name, ch.Metric, ch.Spread))
+			}
 		}
 	}
 	return notes

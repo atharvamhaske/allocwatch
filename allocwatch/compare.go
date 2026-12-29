@@ -3,12 +3,13 @@ package main
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 )
 
 // Thresholds control when a rise counts as a regression.
-// A metric fails only when the rise is larger than MinAbs and, when the
-// base value is above zero, also larger than Pct percent.
+// A metric fails only when the rise is at least MinAbs and, when the base value
+// is above zero, also larger than Pct percent. See compareMetric for noise.
 type Thresholds struct {
 	AllocsPct    float64
 	AllocsMinAbs float64
@@ -34,6 +35,11 @@ type MetricChange struct {
 	Pct      float64
 	PctKnown bool
 	Failed   bool
+	// Unsettled marks a rise past the threshold that could be noise. The runner
+	// measures those benchmarks again.
+	Unsettled bool
+	// Spread describes the samples of an unsettled metric.
+	Spread string
 }
 
 // BenchCompare is the base vs head result for one benchmark.
@@ -52,31 +58,60 @@ func (c BenchCompare) Failed() bool {
 	return c.Allocs.Failed || c.Bytes.Failed
 }
 
-func compareMetric(metric string, base, head, pct, minAbs float64) MetricChange {
-	ch := MetricChange{
-		Metric: metric,
-		Base:   base,
-		Head:   head,
-		Delta:  head - base,
-	}
-	if base > 0 {
-		ch.Pct = (ch.Delta / base) * 100
-		ch.PctKnown = true
-	}
-	if head <= base {
+// Noisy is true for a rise past the threshold that the samples do not back up.
+func (c BenchCompare) Noisy() bool {
+	return !c.Failed() && (c.Allocs.Unsettled || c.Bytes.Unsettled)
+}
+
+const (
+	// Fewer samples than this never settle a rise on their own.
+	minSamples = 3
+	// A rise is steady when the samples of each side stay within this share of it.
+	maxSteadySpread = 0.05
+	// Any other rise fails only when head is above base in this share of all
+	// base and head sample pairs. With ten samples on each side, two runs of
+	// the same code get there about once in a thousand tries.
+	minRiseShare = 0.9
+)
+
+// compareMetric fails a metric when its median rises past the threshold and the
+// samples agree. A benchmark that uses sync.Pool or spreads setup work over b.N
+// can move its median a long way on unchanged code, so a rise that is not steady
+// needs head to be above base in nearly every pair of samples.
+func compareMetric(metric string, baseSamples, headSamples []float64, pct, minAbs float64) MetricChange {
+	ch := displayMetric(metric, median(baseSamples), median(headSamples))
+	if ch.Delta <= 0 || ch.Delta < minAbs || (ch.PctKnown && ch.Pct <= pct) {
 		return ch
 	}
-	if ch.Delta < minAbs {
-		return ch
-	}
-	if base == 0 {
-		ch.Failed = true
-		return ch
-	}
-	if ch.Pct > pct {
-		ch.Failed = true
+	spread := math.Max(
+		slices.Max(baseSamples)-slices.Min(baseSamples),
+		slices.Max(headSamples)-slices.Min(headSamples))
+	steady := spread <= maxSteadySpread*ch.Delta
+	ch.Failed = steady || riseShare(baseSamples, headSamples) >= minRiseShare
+	ch.Unsettled = !steady || len(baseSamples) < minSamples || len(headSamples) < minSamples
+	if ch.Unsettled {
+		ch.Spread = fmt.Sprintf("base %s to %s, head %s to %s",
+			formatNumber(slices.Min(baseSamples)), formatNumber(slices.Max(baseSamples)),
+			formatNumber(slices.Min(headSamples)), formatNumber(slices.Max(headSamples)))
 	}
 	return ch
+}
+
+// riseShare is the share of base and head sample pairs where head is higher.
+// A tie counts as half.
+func riseShare(base, head []float64) float64 {
+	wins := 0.0
+	for _, b := range base {
+		for _, h := range head {
+			switch {
+			case h > b:
+				wins++
+			case h == b:
+				wins += 0.5
+			}
+		}
+	}
+	return wins / float64(len(base)*len(head))
 }
 
 // CompareRuns matches benchmarks by package and name.
@@ -113,12 +148,12 @@ func CompareRuns(base, head []BenchRun, th Thresholds) []BenchCompare {
 				Name:    h.Name,
 				Status:  "compared",
 				Allocs: compareMetric("allocs/op",
-					median(samplesAllocs(b.Samples)),
-					median(samplesAllocs(h.Samples)),
+					samplesAllocs(b.Samples),
+					samplesAllocs(h.Samples),
 					th.AllocsPct, th.AllocsMinAbs),
 				Bytes: compareMetric("B/op",
-					median(samplesBytes(b.Samples)),
-					median(samplesBytes(h.Samples)),
+					samplesBytes(b.Samples),
+					samplesBytes(h.Samples),
 					th.BytesPct, th.BytesMinAbs),
 				Ns: displayMetric("ns/op",
 					median(samplesNs(b.Samples)),

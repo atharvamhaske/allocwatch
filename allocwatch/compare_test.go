@@ -127,3 +127,51 @@ func TestCompareUsesMedianAcrossCount(t *testing.T) {
 		t.Fatal("median should hide a single noisy sample")
 	}
 }
+
+func allocRuns(allocs ...float64) []BenchRun {
+	r := BenchRun{Package: "p", Name: "BenchmarkEncode"}
+	for _, a := range allocs {
+		r.Samples = append(r.Samples, Sample{Iterations: 100, Allocs: a})
+	}
+	return []BenchRun{r}
+}
+
+func TestCompareSeparatesNoiseFromRegressions(t *testing.T) {
+	cases := []struct {
+		name          string
+		base, head    []BenchRun
+		failed, noisy bool
+	}{
+		// The first two are samples of unchanged code: a sync.Pool that the
+		// garbage collector empties, and setup work spread over b.N.
+		{"pool", allocRuns(0, 0, 0, 1, 5), allocRuns(0, 0, 2, 2, 4), false, true},
+		{"setup", allocRuns(12, 9, 14, 11, 21), allocRuns(16, 10, 19, 13, 25), false, true},
+		{"steady rise", allocRuns(3, 3, 3, 3, 3), allocRuns(4, 4, 4, 4, 4), true, false},
+		{"one stray sample", allocRuns(3, 3, 3, 3, 9), allocRuns(5, 5, 5, 5, 5), false, true},
+		{"clear rise in spite of noise", allocRuns(10, 12, 11, 14, 12), allocRuns(30, 24, 41, 28, 33), true, false},
+		{"one extra alloc on ten", allocRuns(10, 10, 10, 10, 10), allocRuns(11, 11, 11, 11, 11), false, false},
+		{"one extra alloc on nine", allocRuns(9, 9, 9, 9, 9), allocRuns(10, 10, 10, 10, 10), true, false},
+	}
+	for _, c := range cases {
+		got := CompareRuns(c.base, c.head, DefaultThresholds())[0]
+		if got.Failed() != c.failed || got.Noisy() != c.noisy {
+			t.Errorf("%s: failed %v noisy %v, want %v %v", c.name, got.Failed(), got.Noisy(), c.failed, c.noisy)
+		}
+	}
+}
+
+func TestRiseShare(t *testing.T) {
+	for _, c := range []struct {
+		base, head []float64
+		want       float64
+	}{
+		{[]float64{1, 2}, []float64{3, 4}, 1},
+		{[]float64{3, 4}, []float64{1, 2}, 0},
+		{[]float64{1, 1}, []float64{1, 1}, 0.5},
+		{[]float64{1, 3}, []float64{2, 4}, 0.75},
+	} {
+		if got := riseShare(c.base, c.head); got != c.want {
+			t.Errorf("riseShare(%v, %v) = %v, want %v", c.base, c.head, got, c.want)
+		}
+	}
+}
