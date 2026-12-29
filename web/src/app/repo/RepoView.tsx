@@ -1,171 +1,27 @@
 "use client";
 
-import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { Button, ButtonLink } from "../../components/button";
+import { useSearchParams } from "next/navigation";
+import { useMemo, useState } from "react";
+import { Button } from "../../components/button";
 import { Command } from "../../components/Command";
+import { Failure, HistoryPage } from "../../components/HistoryPage";
 import { Missing } from "../../components/Missing";
-import { ReportBody } from "../../components/ReportBody";
 import { TrendChart } from "../../components/TrendChart";
 import { Loading, Notice, Section, VerdictLabel } from "../../components/ui";
-import { getJSON, NoServerError, useRemote, type Benchmark, type Point, type Repo, type Run, type RunPage } from "../../lib/api";
+import { getJSON, useRemote, type Benchmark, type Point, type Run, type RunPage } from "../../lib/api";
 import { formatTime, plural, shortSha } from "../../lib/format";
-import { toReport, type Report } from "../../lib/report";
-import { apiPath, parseRoute, repoHref, runHref, type Route } from "../../lib/route";
-import { body, fieldVariants, focusRing, link, pageTitle } from "../../lib/styles";
+import { apiPath, isRepo, runHref } from "../../lib/route";
+import { fieldVariants, focusRing, link } from "../../lib/styles";
 import { cn } from "../../lib/utils";
 
-function subscribe(onChange: () => void) {
-  window.addEventListener("hashchange", onChange);
-  return () => window.removeEventListener("hashchange", onChange);
-}
-
-/** Routes with the hash, because a static file cannot know the names of the repositories. */
-export function HistoryView() {
-  const hash = useSyncExternalStore(
-    subscribe,
-    () => window.location.hash,
-    () => null,
-  );
-  const first = useRef(true);
-  const route = hash === null ? null : parseRoute(hash);
-
-  useEffect(() => {
-    if (hash === null) return;
-    if (first.current) {
-      first.current = false;
-      return;
-    }
-    window.scrollTo(0, 0);
-    document.getElementById("main")?.focus({ preventScroll: true });
-  }, [hash]);
-
+export function RepoView() {
+  const repo = useSearchParams().get("name") ?? "";
+  if (!isRepo(repo)) return <Missing />;
   return (
     <>
-      {/* Not in the page's metadata, because Next.js would put that title back over this one. */}
-      <title>{titleOf(route)}</title>
-      {route ? <Fragment key={hash}>{pageFor(route)}</Fragment> : null}
+      <title>{`${repo} · AllocWatch`}</title>
+      <RepoPage repo={repo} />
     </>
-  );
-}
-
-function pageFor(route: Route) {
-  switch (route.page) {
-    case "history":
-      return <RepoList />;
-    case "repo":
-      return <RepoPage repo={route.repo} />;
-    case "run":
-      return <RunView repo={route.repo} id={route.id} />;
-    case "missing":
-      return <Missing />;
-  }
-}
-
-function titleOf(route: Route | null): string {
-  switch (route?.page) {
-    case "repo":
-      return `${route.repo} · AllocWatch`;
-    case "run":
-      return `Run ${route.id} · ${route.repo} · AllocWatch`;
-    case "missing":
-      return "Not found · AllocWatch";
-    default:
-      return "History · AllocWatch";
-  }
-}
-
-function Page({ back, title, intro, children }: { back?: ReactNode; title: ReactNode; intro?: ReactNode; children?: ReactNode }) {
-  return (
-    <section className="px-5 pb-10 pt-10 sm:px-11 sm:pb-[60px] sm:pt-[60px]">
-      {back ? <p className="mb-4 text-[13px]">{back}</p> : null}
-      <h1 className={cn(pageTitle, "break-words")}>{title}</h1>
-      {intro ? <p className={cn(body, "mt-4 max-w-[560px]")}>{intro}</p> : null}
-      {children}
-    </section>
-  );
-}
-
-function Failure({ error, retry }: { error: Error; retry: () => void }) {
-  if (error instanceof NoServerError) {
-    return (
-      <Notice
-        title="History needs the AllocWatch server"
-        action={
-          <ButtonLink href="report.html" variant="secondary" size="sm">
-            Open a report file instead
-          </ButtonLink>
-        }
-      >
-        <p>
-          This page is running without one. Report files still open here, because that part needs no server. To keep
-          every run, start the server from the repository, then open http://127.0.0.1:8080.
-        </p>
-        <Command className="mt-5" title="Start the server" text="docker compose up --build" />
-      </Notice>
-    );
-  }
-  return (
-    <Notice
-      title="This did not load"
-      action={
-        <Button variant="secondary" size="sm" onClick={retry}>
-          Try again
-        </Button>
-      }
-    >
-      <p role="alert">{error.message}</p>
-    </Notice>
-  );
-}
-
-function RepoList() {
-  const { data, error, retry } = useRemote<{ repos: Repo[] }>("repos");
-  return (
-    <Page title="Run history." intro="Every report the check uploaded, for each repository on this server.">
-      {error ? (
-        <Failure error={error} retry={retry} />
-      ) : !data ? (
-        <Loading what="repositories" />
-      ) : data.repos.length === 0 ? (
-        <Notice title="No repositories yet">
-          <p>Add one to get its upload token. The check sends a report as soon as it has the token.</p>
-          <Command
-            className="mt-5"
-            title="Add a repository"
-            text="docker compose run --rm server repo add owner/name"
-          />
-        </Notice>
-      ) : (
-        <ul className="mt-8 border-b border-line">
-          {data.repos.map((repo) => (
-            <li key={repo.name} className="border-t border-line">
-              <a
-                href={repoHref(repo.name)}
-                className={cn(
-                  "group flex flex-col gap-1 rounded-sm py-4 sm:flex-row sm:items-baseline sm:justify-between sm:gap-6",
-                  focusRing,
-                )}
-              >
-                <span className="min-w-0 break-words font-mono text-[14px] text-ink underline-offset-4 transition-colors group-hover:text-accent group-hover:underline">
-                  {repo.name}
-                </span>
-                <span className="flex shrink-0 items-baseline gap-5 text-[13px] text-faint">
-                  {repo.lastRun ? (
-                    <>
-                      <span>{plural(repo.runs, "run")}</span>
-                      <span>{formatTime(repo.lastRun.receivedAt)}</span>
-                      <VerdictLabel verdict={repo.lastRun.verdict} />
-                    </>
-                  ) : (
-                    "waiting for the first run"
-                  )}
-                </span>
-              </a>
-            </li>
-          ))}
-        </ul>
-      )}
-    </Page>
   );
 }
 
@@ -185,13 +41,13 @@ function RepoPage({ repo }: { repo: string }) {
   const benches = useRemote<{ benchmarks: Benchmark[] }>(apiPath(repo, "benchmarks"));
   const error = runs.error ?? benches.error;
   const back = (
-    <a className={link} href="#/">
+    <a className={link} href="history.html">
       All repositories
     </a>
   );
   if (error) {
     return (
-      <Page back={back} title={<RepoName repo={repo} />}>
+      <HistoryPage back={back} title={<RepoName repo={repo} />}>
         <Failure
           error={error}
           retry={() => {
@@ -199,19 +55,19 @@ function RepoPage({ repo }: { repo: string }) {
             benches.retry();
           }}
         />
-      </Page>
+      </HistoryPage>
     );
   }
   if (!runs.data || !benches.data) {
     return (
-      <Page back={back} title={<RepoName repo={repo} />}>
+      <HistoryPage back={back} title={<RepoName repo={repo} />}>
         <Loading what="runs" />
-      </Page>
+      </HistoryPage>
     );
   }
   if (runs.data.runs.length === 0) {
     return (
-      <Page back={back} title={<RepoName repo={repo} />}>
+      <HistoryPage back={back} title={<RepoName repo={repo} />}>
         <Notice title="Waiting for the first run">
           <p>
             Send one from your machine to see it here. On Chainguard Checks the token belongs in a stored secret, and the
@@ -227,12 +83,12 @@ function RepoPage({ repo }: { repo: string }) {
             ].join("\n")}
           />
         </Notice>
-      </Page>
+      </HistoryPage>
     );
   }
   return (
     <>
-      <Page back={back} title={<RepoName repo={repo} />} />
+      <HistoryPage back={back} title={<RepoName repo={repo} />} />
       {benches.data.benchmarks.length > 0 ? <Trend repo={repo} benchmarks={benches.data.benchmarks} /> : null}
       <Runs repo={repo} first={runs.data} />
     </>
@@ -372,47 +228,4 @@ function runNote(run: Run): string {
   if (run.regressed > 0) bad.push(`${run.regressed} of ${plural(run.benchmarks, "benchmark")} regressed`);
   if (run.leaked > 0) bad.push(`${plural(run.leaked, "package")} ${run.leaked === 1 ? "leaks" : "leak"}`);
   return bad.join(", ") || plural(run.benchmarks, "benchmark");
-}
-
-function RunView({ repo, id }: { repo: string; id: number }) {
-  const { data, error, retry } = useRemote<Run & { report: unknown }>(apiPath(repo, `runs/${id}`));
-  const opened = useMemo((): { report?: Report; problem?: Error } => {
-    if (!data) return {};
-    try {
-      return { report: toReport(data.report) };
-    } catch (err) {
-      return { problem: err as Error };
-    }
-  }, [data]);
-
-  const back = (
-    <a className={link} href={repoHref(repo)}>
-      {repo}
-    </a>
-  );
-  const failed = error ?? opened.problem;
-  if (failed) {
-    return (
-      <Page back={back} title={`Run ${id}`}>
-        <Failure error={failed} retry={retry} />
-      </Page>
-    );
-  }
-  if (!opened.report) {
-    return (
-      <Page back={back} title={`Run ${id}`}>
-        <Loading what="the report" />
-      </Page>
-    );
-  }
-  return (
-    <>
-      <div className="flex min-h-14 items-center gap-2 border-b border-line px-5 py-2 font-mono text-[12px] text-faint sm:px-11">
-        <span className="min-w-0 truncate">{back}</span>
-        <span aria-hidden>/</span>
-        <span className="shrink-0">run {id}</span>
-      </div>
-      <ReportBody report={opened.report} />
-    </>
-  );
 }

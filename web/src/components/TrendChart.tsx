@@ -61,7 +61,7 @@ export function TrendChart({
       event.preventDefault();
       setPicked(Math.max(0, Math.min(last, next)));
     } else if (event.key === "Enter" && hrefFor) {
-      window.location.hash = hrefFor(at.runId);
+      window.location.assign(hrefFor(at.runId));
     }
   }
 

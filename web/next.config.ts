@@ -13,7 +13,7 @@ export default function config(phase: string): NextConfig {
       ...shared,
       rewrites: async () => [
         // Links point at the exported files, such as report.html.
-        { source: "/:page(report|sample|history).html", destination: "/:page" },
+        { source: "/:page([a-z]+).html", destination: "/:page" },
         { source: "/api/:path*", destination: "http://127.0.0.1:8080/api/:path*" },
       ],
     };

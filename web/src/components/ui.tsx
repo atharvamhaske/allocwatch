@@ -2,7 +2,6 @@ import type { ReactNode } from "react";
 import { body, card, h2, kicker, link, section } from "../lib/styles";
 import { cn } from "../lib/utils";
 import { ButtonLink } from "./button";
-import { SkipLink } from "./SkipLink";
 
 export function Wordmark({ className }: { className?: string }) {
   return (
@@ -15,7 +14,12 @@ export function Wordmark({ className }: { className?: string }) {
 export function Shell({ current, children }: { current?: "report" | "history"; children: ReactNode }) {
   return (
     <div className="min-h-screen px-3 sm:px-8">
-      <SkipLink />
+      <a
+        href="#main"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-3 focus:top-3 focus:z-10 focus:rounded-lg focus:border focus:border-line focus:bg-paper focus:px-3 focus:py-2 focus:text-[13px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+      >
+        Skip to content
+      </a>
       <div className="mx-auto flex min-h-screen max-w-[800px] flex-col border-x border-line">
         <header className="flex h-16 shrink-0 items-center justify-between border-b border-line px-5 sm:h-[72px] sm:px-11">
           <a href="./" aria-label="AllocWatch home" className={cn(link, "hover:no-underline")}>
