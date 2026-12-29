@@ -23,7 +23,7 @@ Schema 2 adds `findings`. The server still accepts schema 1 reports, which have 
 
 ## Benchmark row
 
-`status` is `compared`, `added`, or `removed`. `verdict` is `ok`, `regressed`, `added`, or `removed`. Added and removed benchmarks do not fail the check.
+`status` is `compared`, `added`, or `removed`. `verdict` is `ok`, `regressed`, `added`, or `removed`. Added and removed benchmarks do not fail the check. A noisy benchmark, one whose samples do not agree on a rise, has the verdict `ok` even when its median went up.
 
 Each of `allocs`, `bytes`, and `ns` has `base`, `head`, `delta`, `pct`, and `failed`. A missing side is `null`. `ns.failed` is always false.
 
@@ -36,7 +36,7 @@ A regressed row can also have:
 
 ## Leak row
 
-`baseDelta` and `headDelta` are leftover goroutine counts, or `null` when that side was not measured. `verdict` is `ok`, `leaked`, or `skipped`. A package with its own `TestMain` is skipped and logged.
+`baseDelta` and `headDelta` are leftover goroutine counts, or `null` when that side was not measured. `verdict` is `ok`, `leaked`, or `skipped`. A package with its own `TestMain` is skipped and logged. So is a package whose tests fail, and `skipped` says why.
 
 ## Finding row
 
@@ -59,6 +59,10 @@ Three analyzers are matched differently:
 - `race`: by the file and function of the two accesses. The race detector does not report the same pair on every run, so a race is `existing` when base has a race at either place. A second race inside a function that already races on base is therefore not reported as new.
 - `govulncheck`: by the module and the vulnerability ID. When base already reaches a vulnerability, another function that reaches it stays `existing`. One that base does not reach is `new`.
 - `tidy`: one finding per module. A module that base left untidy stays `existing` even when the pull request changes its requirements.
+
+## Skipped row
+
+`package` is the import path, or empty when the row is about the whole run. `reason` says what was not measured, such as a package that does not build on base or a benchmark that ran out of time.
 
 A missing or broken analyzer is listed in `skipped` with a reason that starts with `Skipped:`. That never fails the check. If an analyzer did not finish on base, head findings that base might also have are left out of `findings`, and the reason says how many: `Skipped: vet: 2 findings not compared, because base did not finish: some packages did not compile`.
 
