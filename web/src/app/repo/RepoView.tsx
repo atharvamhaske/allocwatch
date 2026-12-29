@@ -148,16 +148,21 @@ function Trend({ repo, benchmarks }: { repo: string; benchmarks: Benchmark[] }) 
       </div>
       {error ? (
         <Failure error={error} retry={retry} />
-      ) : points.length === 0 ? (
-        <Loading what="the trend" />
       ) : (
-        <div className={cn("mt-5 transition-opacity", stale && "opacity-50")}>
-          <TrendChart
-            key={chosen}
-            points={points}
-            unit={unit === "allocs" ? "allocs/op" : "B/op"}
-            hrefFor={(id) => runHref(repo, id)}
-          />
+        <div className="mt-5">
+          {/* As tall as the chart, so the runs below do not jump when it arrives. */}
+          <div className={cn("min-h-[248px] transition-opacity", stale && points.length > 0 && "opacity-50")}>
+            {points.length === 0 ? (
+              <Loading what="the trend" />
+            ) : (
+              <TrendChart
+                key={chosen}
+                points={points}
+                unit={unit === "allocs" ? "allocs/op" : "B/op"}
+                hrefFor={(id) => runHref(repo, id)}
+              />
+            )}
+          </div>
           <p className="mt-4 text-[13px] leading-[1.6] text-faint">
             Each point is the head commit of one run, in the order the server received them. This benchmark
             regressed at the filled points.
