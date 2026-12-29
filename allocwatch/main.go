@@ -9,7 +9,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: allocwatch <scan|probe|report> ...")
+		fmt.Fprintln(os.Stderr, "usage: allocwatch <scan|probe|report|upload> ...")
 		os.Exit(2)
 	}
 	var err error
@@ -25,6 +25,8 @@ func main() {
 			os.Exit(2)
 		}
 		os.Exit(code)
+	case "upload":
+		err = cmdUpload(os.Args[2:])
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command %q\n", os.Args[1])
 		os.Exit(2)

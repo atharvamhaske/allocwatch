@@ -8,6 +8,13 @@ die() {
   exit 2
 }
 
+# Everything below runs code from the pull request. Keep the upload token out of
+# the environment those commands inherit.
+upload_token=${ALLOCWATCH_TOKEN:-}
+unset ALLOCWATCH_TOKEN
+server_url=${ALLOCWATCH_SERVER_URL:-}
+stored_secret=${ALLOCWATCH_STORED_SECRET:-0}
+
 root=$(pwd)
 tmpdir=${TMPDIR:-/var/tmp}
 case "$tmpdir" in
@@ -25,6 +32,19 @@ cleanup() {
   rm -rf "$work"
 }
 trap cleanup EXIT
+
+# upload_report sends the report when a server is configured. History is extra,
+# so an upload problem is a warning and the verdict stays the same.
+upload_report() {
+  [ -n "$server_url" ] || return 0
+  if [ "$stored_secret" = "1" ]; then
+    "$bin" upload -stored-secret -server "$server_url" -file "$out_dir/report.json" \
+      || echo "AllocWatch: the upload failed. The verdict does not change."
+  elif [ -n "$upload_token" ]; then
+    ALLOCWATCH_TOKEN="$upload_token" "$bin" upload -server "$server_url" -file "$out_dir/report.json" \
+      || echo "AllocWatch: the upload failed. The verdict does not change."
+  fi
+}
 
 need_cmd() {
   command -v "$1" >/dev/null 2>&1 || die "missing command: $1"
@@ -87,10 +107,13 @@ if ! git cat-file -e "${base_rev}^{commit}" 2>/dev/null; then
 fi
 base_rev=$(git rev-parse --verify "${base_rev}^{commit}")
 
+# The check pins local. A local run can set auto when a module needs a newer Go.
+export GOTOOLCHAIN=${GOTOOLCHAIN:-local}
+
 echo "AllocWatch: building comparer"
 (
   cd "$root/allocwatch"
-  GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local go build -o "$bin" .
+  GOPROXY=off GOSUMDB=off go build -o "$bin" .
 )
 
 scan_file="$work/head.scan"
@@ -112,6 +135,7 @@ if grep -qx 'none' "$scan_file"; then
   echo
   echo "No Go benchmarks found."
   echo "::end-sandbox-summary::"
+  upload_report
   exit 0
 fi
 
@@ -125,7 +149,6 @@ base_scan="$work/base.scan"
 # permits only proxy.golang.org and sum.golang.org.
 export GOPROXY=https://proxy.golang.org
 export GOSUMDB=sum.golang.org
-export GOTOOLCHAIN=local
 export GOFLAGS=
 
 valid_relpath() {
@@ -358,15 +381,9 @@ set +e
   -base-root "$base_tree"
 rc=$?
 set -e
+if [ "$rc" -gt 1 ]; then
+  die "comparer failed with exit $rc"
+fi
 echo "AllocWatch: wrote $out_dir/report.json and $out_dir/report.html"
-set +e
-# rc is already captured. The echo above must not hide a comparer error.
-set -e
-if [ "$rc" -eq 0 ]; then
-  exit 0
-fi
-if [ "$rc" -eq 1 ]; then
-  exit 1
-fi
-die "comparer failed with exit $rc"
-
+upload_report
+exit "$rc"
