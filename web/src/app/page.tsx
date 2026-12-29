@@ -20,6 +20,7 @@ export const metadata: Metadata = { title: "AllocWatch: catch Go allocation regr
 const sample = toReport(sampleJSON);
 const regressed = sample.benchmarks.find((row) => row.verdict === "regressed");
 const leaked = sample.leaks.find((row) => row.verdict === "leaked");
+const found = sample.findings.find((row) => row.status === "new");
 const trend = history.points.map((p) => ({ runId: p.runId, headSha: p.headSha, verdict: p.verdict, ...p.allocs }));
 
 const enter = "animate-fade-up motion-reduce:animate-fade";
@@ -99,10 +100,15 @@ function ResultCard({ className }: { className?: string }) {
           <MetricBars label="B/op" metric={regressed.bytes} />
         </div>
         <dl className="border-t border-line px-5 py-3 text-[13px] sm:px-6">
-          <Finding place={`${regressed.file}:${regressed.line}`}>allocates more</Finding>
-          <Finding place={`${leaked.file}:${leaked.line}`}>
+          <Result place={`${regressed.file}:${regressed.line}`}>allocates more</Result>
+          <Result place={`${leaked.file}:${leaked.line}`}>
             leaves {leaked.headDelta} goroutine{leaked.headDelta === 1 ? "" : "s"} running
-          </Finding>
+          </Result>
+          {found ? (
+            <Result place={`${found.file}:${found.line}`}>
+              is new to {found.analyzer} ({found.rule})
+            </Result>
+          ) : null}
         </dl>
       </div>
       <figcaption className="mt-3 text-center text-[13px] leading-[1.6] text-faint">
@@ -112,7 +118,7 @@ function ResultCard({ className }: { className?: string }) {
   );
 }
 
-function Finding({ place, children }: { place: string; children: ReactNode }) {
+function Result({ place, children }: { place: string; children: ReactNode }) {
   return (
     <div className="flex flex-col py-1.5 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
       <dt className="font-mono text-[12.5px] text-ink">{place}</dt>
@@ -124,15 +130,15 @@ function Finding({ place, children }: { place: string; children: ReactNode }) {
 const steps = [
   [
     "Find",
-    "It looks for benchmarks in every Go module in the repo. If there are none, it says so and passes.",
+    "It looks for benchmarks and tests in every Go module in the repo. If there is no module, it says so and passes.",
   ],
   [
     "Run",
-    "It runs them on both commits, on the same machine, and takes the median of five runs for each.",
+    "It runs them on both commits, on the same machine, and takes the median of five runs of each benchmark.",
   ],
   [
     "Decide",
-    "It fails on a rise that clears both gates, or on a goroutine that the base commit does not leave behind.",
+    "It fails on a rise that clears both gates, or on a goroutine or a static analysis finding that base does not have.",
   ],
 ];
 
@@ -191,6 +197,11 @@ function How() {
           </li>
         ))}
       </ul>
+      <h3 className="mt-12 text-[16px] font-medium text-ink">Static analysis counts only what is new</h3>
+      <p className="mt-2 max-w-[600px] text-pretty text-[14px] leading-[1.7] text-muted">
+        The check also runs go vet, staticcheck, govulncheck, go mod tidy, and the race detector on both commits. A
+        finding that base already has stays in the report and does not fail the check.
+      </p>
     </Section>
   );
 }
@@ -276,7 +287,7 @@ function History() {
         <TrendChart points={trend} unit="allocs/op" />
       </div>
       <p className="mt-3 text-[13px] leading-[1.6] text-faint">
-        {history.benchmark} over eight commits to the demo handler. The filled points failed the check.
+        {history.benchmark} over eight commits to the demo handler. It regressed at the filled points.
       </p>
       <Command className="mt-7" title="Start the server" text="docker compose up --build" />
       <p className={cn(body, "mt-5 text-[14px]")}>
@@ -296,15 +307,15 @@ const questions = [
   },
   {
     q: "What if the repo has no benchmarks?",
-    a: "The check says it skipped and passes. The goroutine check only runs in repos that have benchmarks.",
+    a: "There are no allocations to compare, but the goroutine check and static analysis still run. A repo without a Go module is skipped and passes.",
   },
   {
     q: "Can I loosen it?",
-    a: "Yes. The percentages, the minimums, and the number of goroutines a test may leave are variables at the top of .chainguard/ci.yaml. Set advisory: true to report without blocking.",
+    a: "Yes. The percentages, the minimums, the goroutines a test may leave, and a switch for each analyzer are variables at the top of .chainguard/ci.yaml. Set advisory: true to report without blocking.",
   },
   {
     q: "Does my code go anywhere?",
-    a: "No. The check may only reach the Go module proxy and checksum database. The report page reads the file in your browser. Reports leave the check only if you run a server and allow its host.",
+    a: "No. The check may only reach the Go module proxy, the checksum database, and the Go vulnerability database. The report page reads the file in your browser. Reports leave the check only if you run a server and allow its host.",
   },
 ];
 

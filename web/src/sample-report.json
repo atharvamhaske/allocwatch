@@ -1,12 +1,12 @@
 {
-  "schema": 1,
+  "schema": 2,
   "tool": "allocwatch",
   "verdict": "fail",
-  "generatedAt": "2026-12-29T12:55:14Z",
+  "generatedAt": "2026-12-29T13:50:08Z",
   "meta": {
-    "baseSha": "53371ef6ed17bdaf5c55b1734d34a17ae7e88adf",
-    "headSha": "d72b61a60051dd63cc77c654f810e86f07ea672a",
-    "goVersion": "go1.26.0",
+    "baseSha": "d23f9c1da3f6fb6ff9b1c170579ddd2a6751d6cd",
+    "headSha": "4bfac71b638090c6d44da2fd633ceeb371069fe2",
+    "goVersion": "go1.26.11",
     "count": 5,
     "benchtime": "200ms",
     "repoUrl": "",
@@ -37,16 +37,16 @@
       },
       "bytes": {
         "base": 1008,
-        "head": 1691,
-        "delta": 683,
-        "pct": 67.7579365079365,
+        "head": 1681,
+        "delta": 673,
+        "pct": 66.76587301587301,
         "failed": true
       },
       "ns": {
-        "base": 826.5,
-        "head": 3543,
-        "delta": 2716.5,
-        "pct": 328.67513611615243,
+        "base": 769.9,
+        "head": 4529,
+        "delta": 3759.1,
+        "pct": 488.25821535264316,
         "failed": false
       },
       "sites": [
@@ -85,17 +85,17 @@
         "failed": false
       },
       "bytes": {
-        "base": 47422,
-        "head": 47463,
-        "delta": 41,
-        "pct": 0.08645776222006664,
+        "base": 47391,
+        "head": 47411,
+        "delta": 20,
+        "pct": 0.04220210588508366,
         "failed": false
       },
       "ns": {
-        "base": 162501,
-        "head": 156694,
-        "delta": -5807,
-        "pct": -3.573516470667873,
+        "base": 171616,
+        "head": 183004,
+        "delta": 11388,
+        "pct": 6.635744918888682,
         "failed": false
       }
     },
@@ -104,7 +104,7 @@
       "name": "BenchmarkDecode",
       "dir": "server/internal/report",
       "file": "server/internal/report/report_test.go",
-      "line": 197,
+      "line": 242,
       "status": "compared",
       "verdict": "ok",
       "allocs": {
@@ -115,17 +115,17 @@
         "failed": false
       },
       "bytes": {
-        "base": 32936,
-        "head": 32984,
-        "delta": 48,
-        "pct": 0.14573718727228566,
+        "base": 32998,
+        "head": 33035,
+        "delta": 37,
+        "pct": 0.11212800775804595,
         "failed": false
       },
       "ns": {
-        "base": 86581,
-        "head": 87731,
-        "delta": 1150,
-        "pct": 1.328235987110336,
+        "base": 99940,
+        "head": 95758,
+        "delta": -4182,
+        "pct": -4.184510706423854,
         "failed": false
       }
     },
@@ -134,7 +134,7 @@
       "name": "BenchmarkHistory",
       "dir": "server/internal/store",
       "file": "server/internal/store/sqlite_test.go",
-      "line": 325,
+      "line": 324,
       "status": "compared",
       "verdict": "ok",
       "allocs": {
@@ -152,10 +152,10 @@
         "failed": false
       },
       "ns": {
-        "base": 204257,
-        "head": 207547,
-        "delta": 3290,
-        "pct": 1.6107159118169758,
+        "base": 254061,
+        "head": 215592,
+        "delta": -38469,
+        "pct": -15.141639212630038,
         "failed": false
       }
     }
@@ -222,11 +222,41 @@
       "reason": ""
     }
   ],
+  "findings": [
+    {
+      "file": "demo/handler.go",
+      "line": 19,
+      "analyzer": "staticcheck",
+      "rule": "S1025",
+      "message": "the argument's underlying type is a slice of bytes, should use a simple conversion instead of fmt.Sprintf",
+      "url": "https://staticcheck.dev/docs/checks/#S1025",
+      "status": "new"
+    },
+    {
+      "file": "server/main.go",
+      "line": 36,
+      "analyzer": "govulncheck",
+      "rule": "GO-2026-7052",
+      "message": "GO-2026-7052: Excessive CPU usage in ReverseProxy when forwarding many trailers in net/http/httputil (allocwatch/server.main)",
+      "url": "https://pkg.go.dev/vuln/GO-2026-7052",
+      "status": "existing"
+    },
+    {
+      "file": "server/main.go",
+      "line": 36,
+      "analyzer": "govulncheck",
+      "rule": "GO-2026-7052",
+      "message": "GO-2026-7052: Excessive CPU usage in ReverseProxy when forwarding many trailers in net/http/httputil (allocwatch/server.main)",
+      "url": "https://pkg.go.dev/vuln/GO-2026-7052",
+      "status": "existing"
+    }
+  ],
   "skipped": [],
   "hints": [
     "Open the listed benchmark and look for new allocations on that path.",
     "Common causes are fmt.Sprintf, extra slice or string copies, a dropped sync.Pool, or a bytes and string conversion inside a loop.",
     "For a goroutine leak, close servers and channels, and wait for every goroutine the test starts.",
+    "A new static analysis finding is one that was not present on the base commit. Existing findings stay in the report and do not fail the check.",
     "ns/op is shown for context. AllocWatch does not fail a pull request because a benchmark got slower."
   ],
   "gofunc": {
