@@ -3,8 +3,9 @@ import { formatChange, formatNumber, formatTime, plural, shortSha } from "../lib
 import { headline, sourceHref, type BenchRow, type Metric, type Report } from "../lib/report";
 import { body, fieldVariants, focusRing, link, pageTitle } from "../lib/styles";
 import { cn } from "../lib/utils";
+import { Command } from "./Command";
 import { MetricBars } from "./MetricBars";
-import { Command, Section, VerdictLabel } from "./ui";
+import { Section, VerdictLabel } from "./ui";
 
 // A short list is quicker to read than to filter.
 const FILTER_FROM = 8;

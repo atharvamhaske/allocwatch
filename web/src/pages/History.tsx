@@ -1,8 +1,9 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Button, ButtonLink } from "../components/button";
+import { Command } from "../components/Command";
 import { ReportBody } from "../components/ReportBody";
 import { TrendChart } from "../components/TrendChart";
-import { Command, Loading, Notice, Section, VerdictLabel } from "../components/ui";
+import { Loading, Notice, Section, VerdictLabel } from "../components/ui";
 import { getJSON, NoServerError, useRemote, type Benchmark, type Point, type Repo, type Run, type RunPage } from "../lib/api";
 import { formatTime, plural, shortSha } from "../lib/format";
 import { toReport, type Report } from "../lib/report";

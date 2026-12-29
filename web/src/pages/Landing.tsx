@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
 import { Arrow, ButtonLink } from "../components/button";
+import { Command } from "../components/Command";
 import { MetricBars } from "../components/MetricBars";
 import { TrendChart } from "../components/TrendChart";
-import { Command, Section, VerdictLabel, Wordmark } from "../components/ui";
+import { Section, VerdictLabel, Wordmark } from "../components/ui";
 import { formatChange, formatNumber } from "../lib/format";
 import { toReport } from "../lib/report";
 import { body, card, h2, kicker, link, section } from "../lib/styles";
