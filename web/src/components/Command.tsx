@@ -24,10 +24,28 @@ function CopyButton({ text, label, onFail }: { text: string; label: string; onFa
 
   return (
     <Button variant="quiet" size="xs" onClick={() => void copy()} aria-label={copied ? "Copied" : `Copy ${label}`}>
-      <span aria-live="polite" className="min-w-[44px]">
-        {copied ? "Copied" : "Copy"}
+      <span aria-hidden className="grid">
+        <Swap shown={!copied}>Copy</Swap>
+        <Swap shown={copied}>Copied</Swap>
+      </span>
+      <span role="status" className="sr-only">
+        {copied ? "Copied" : ""}
       </span>
     </Button>
+  );
+}
+
+/** One of two words in the same place. It trades places with the other in one short fade. */
+function Swap({ shown, children }: { shown: boolean; children: string }) {
+  return (
+    <span
+      className={cn(
+        "transition-[transform,opacity] duration-150 ease-out [grid-area:1/1]",
+        !shown && "scale-95 opacity-0 motion-reduce:scale-100",
+      )}
+    >
+      {children}
+    </span>
   );
 }
 
