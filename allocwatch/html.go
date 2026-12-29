@@ -41,6 +41,7 @@ var reportTemplate = template.Must(template.New("report").Funcs(template.FuncMap
 	"oldFinding": func(rows []Finding) []Finding {
 		return keep(rows, func(r Finding) bool { return r.Status == "existing" })
 	},
+	"analyzerNotes": analyzerNotes,
 	"named": func(name string, m MetricJS) any {
 		return struct {
 			Name string
@@ -65,6 +66,18 @@ func writeHTML(path string, doc Document) error {
 		return err
 	}
 	return os.WriteFile(path, page.Bytes(), 0o644)
+}
+
+// analyzerNotes lists the analyzers that did not finish. Their notes name no
+// package. A skipped run has one too, and the page already shows it on top.
+func analyzerNotes(doc Document) []string {
+	var out []string
+	for _, row := range doc.Skipped {
+		if doc.Verdict != "skipped" && row.Package == "" {
+			out = append(out, row.Reason)
+		}
+	}
+	return out
 }
 
 func keep[T any](rows []T, want func(T) bool) []T {

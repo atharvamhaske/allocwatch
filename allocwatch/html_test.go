@@ -34,6 +34,7 @@ func TestHTMLEscapesReportStrings(t *testing.T) {
 		}},
 		Leaks:    []LeakJS{{Package: evil, File: evil, Line: 3, Verdict: "leaked", Reason: evil}, {Package: evil, Verdict: evil, Reason: evil}},
 		Findings: []Finding{{File: evil, Line: 4, Analyzer: evil, Rule: evil, Message: evil, URL: "javascript:alert(3)", Status: "new"}},
+		Skipped:  []SkipJS{{Reason: evil}},
 		Hints:    []string{evil},
 		Gofunc: GofuncJS{Steps: []GofuncStep{{
 			Title: evil, CLI: evil, Note: evil, OpenURL: "javascript:alert(3)",
@@ -90,5 +91,19 @@ func TestHTMLShowsEachVerdict(t *testing.T) {
 				t.Error("a value was rejected by the template escaper")
 			}
 		})
+	}
+}
+
+func TestHTMLShowsUnfinishedAnalyzers(t *testing.T) {
+	const note = "Skipped: vet: 2 findings not compared, because base did not finish: some packages did not compile"
+	for verdict, want := range map[string]int{"pass": 1, "skipped": 0} {
+		doc := Document{Verdict: verdict, Skipped: []SkipJS{{Reason: note}}}
+		if got := analyzerNotes(doc); len(got) != want {
+			t.Errorf("%s: notes %q", verdict, got)
+		}
+	}
+	page := renderHTML(t, Document{Verdict: "pass", Skipped: []SkipJS{{Reason: note}, {Package: "demo", Reason: "has TestMain"}}})
+	if strings.Count(page, note) != 1 || strings.Contains(page, "has TestMain") {
+		t.Fatalf("want one analyzer note:\n%s", page)
 	}
 }

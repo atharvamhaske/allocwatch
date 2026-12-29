@@ -173,13 +173,17 @@
   </table>
 </section>
 {{end}}
-{{- if .Findings}}
+{{- $notes := analyzerNotes .}}
+{{- if or .Findings $notes}}
 <section>
   <h2>Static analysis</h2>
   <p>Allocations stay the headline. A finding fails the check only when it is new on this pull request. Matching ignores line numbers, so old debt does not block.</p>
   <ul class="rows">
   {{- range .Findings}}
     <li><span>{{if .File}}<span class="mono">{{place .File .Line}}</span> {{end}}{{.Analyzer}} {{.Rule}}: {{.Message}}</span><span>{{template "verdict" .Status}}</span></li>
+  {{- end}}
+  {{- range $notes}}
+    <li><span>{{.}}</span></li>
   {{- end}}
   </ul>
 </section>
