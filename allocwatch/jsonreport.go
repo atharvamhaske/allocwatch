@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"strings"
 	"time"
@@ -63,6 +62,9 @@ type BenchJS struct {
 	Allocs  MetricJS `json:"allocs"`
 	Bytes   MetricJS `json:"bytes"`
 	Ns      MetricJS `json:"ns"`
+	// Sites and Reproduce are set only on a regressed benchmark.
+	Sites     []AllocSite `json:"sites,omitempty"`
+	Reproduce string      `json:"reproduce,omitempty"`
 }
 
 type LeakJS struct {
@@ -89,7 +91,6 @@ type GofuncStep struct {
 	MCP     map[string]any `json:"mcp"`
 	File    string         `json:"file,omitempty"`
 	OpenURL string         `json:"openUrl"`
-	Summary string         `json:"summary,omitempty"`
 	Note    string         `json:"note,omitempty"`
 }
 
@@ -140,7 +141,7 @@ func BuildDocument(in ReportInput, meta ReportMeta) (Document, bool, error) {
 		Skipped:    []SkipJS{},
 		Hints:      []string{},
 		Gofunc: GofuncJS{
-			LabURL: "https://gofunc.xyz/lab",
+			LabURL: labURL,
 			Steps:  []GofuncStep{},
 		},
 	}
@@ -245,7 +246,7 @@ func BuildDocument(in ReportInput, meta ReportMeta) (Document, bool, error) {
 		doc.Hints = []string{"No benchmark rose past the allocation threshold, and no new goroutine leak was found."}
 	}
 
-	doc.Gofunc = buildGofunc(in.Root, meta.BaseRoot, doc, meta)
+	addFollowUp(in.Root, &doc, meta)
 	return doc, failed, nil
 }
 
@@ -334,35 +335,4 @@ func writeJSON(path string, doc Document) error {
 		return err
 	}
 	return os.WriteFile(path, raw, 0o644)
-}
-
-func num(v *float64) string {
-	if v == nil {
-		return "-"
-	}
-	return formatNumber(*v)
-}
-
-func regressionText(b BenchJS, metric string, m MetricJS) string {
-	loc := b.File
-	if loc == "" {
-		loc = b.Package
-	}
-	if b.Line > 0 {
-		loc = fmt.Sprintf("%s:%d", loc, b.Line)
-	}
-	pct := "n/a"
-	if m.Pct != nil {
-		pct = formatPct(MetricChange{Pct: *m.Pct, PctKnown: true, Base: valueOr(m.Base), Head: valueOr(m.Head)})
-	} else if m.Base != nil && *m.Base == 0 && m.Head != nil && *m.Head > 0 {
-		pct = "new"
-	}
-	return fmt.Sprintf("%s %s %s %s -> %s (%s)", loc, b.Name, metric, num(m.Base), num(m.Head), pct)
-}
-
-func valueOr(v *float64) float64 {
-	if v == nil {
-		return 0
-	}
-	return *v
 }

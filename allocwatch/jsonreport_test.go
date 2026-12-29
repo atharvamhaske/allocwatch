@@ -50,8 +50,11 @@ func TestBuildDocumentRegression(t *testing.T) {
 	if row.Ns.Head == nil || *row.Ns.Head != 1400 {
 		t.Fatalf("ns %+v", row.Ns)
 	}
-	if len(doc.Gofunc.Steps) == 0 || doc.Gofunc.Steps[0].MCP["tool"] == nil {
-		t.Fatalf("gofunc steps %+v", doc.Gofunc.Steps)
+	if !strings.Contains(row.Reproduce, "-memprofilerate=1") {
+		t.Fatalf("reproduce %q", row.Reproduce)
+	}
+	if len(doc.Gofunc.Steps) != 0 {
+		t.Fatalf("no profile was saved, so there is nothing to inspect: %+v", doc.Gofunc.Steps)
 	}
 }
 
@@ -105,14 +108,5 @@ func TestHTMLEscapesScriptBreak(t *testing.T) {
 	}
 	if parsed.Benchmarks[0].Name != doc.Benchmarks[0].Name {
 		t.Fatalf("name %q", parsed.Benchmarks[0].Name)
-	}
-}
-
-func TestSafeBenchName(t *testing.T) {
-	if !safeBenchName("BenchmarkEncode") || !safeBenchName("BenchmarkEncode/json") {
-		t.Fatal("expected safe names")
-	}
-	if safeBenchName("BenchmarkEncode;rm") || safeBenchName("Encode") {
-		t.Fatal("expected unsafe names to be rejected")
 	}
 }

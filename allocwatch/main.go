@@ -198,6 +198,7 @@ func cmdReport(args []string) (int, error) {
 		if err != nil {
 			return 2, err
 		}
+		WriteFollowUp(os.Stdout, *root, doc)
 		if err := writeJSON(*jsonPath, doc); err != nil {
 			return 2, err
 		}

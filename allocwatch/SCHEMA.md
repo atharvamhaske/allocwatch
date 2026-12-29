@@ -26,12 +26,22 @@ Each of `allocs`, `bytes`, and `ns` has `base`, `head`, `delta`, `pct`, and `fai
 
 `file` and `line` point at the `Benchmark` function when AllocWatch can find it.
 
+A regressed row can also have:
+
+- `sites`: up to eight functions that allocate more on head than on base, as `{function, allocs}` with whole allocs/op. It comes from subtracting the base profile from the head profile, and it is missing when a profile could not be taken or the benchmark is too slow to repeat 20 times.
+- `reproduce`: a `go test` command that profiles the same benchmark on another machine.
+
 ## Leak row
 
 `baseDelta` and `headDelta` are leftover goroutine counts, or `null` when that side was not measured. `verdict` is `ok`, `leaked`, or `skipped`. A package with its own `TestMain` is skipped and logged.
 
 ## gofunc
 
-`gofunc.steps` lists a title, a CLI command, an MCP tool call, and a lab URL. When a benchmark regresses, AllocWatch tries to save allocation profiles under the report directory. Profile capture can fail without changing the check verdict. The lab pages are `https://gofunc.xyz/lab/profiles` and `https://gofunc.xyz/lab/timeline`. Those pages open a local file. They do not fetch a path from this report.
+`gofunc.steps` lists a title, a CLI command, an MCP tool call, and a lab URL. A passing run has no steps.
 
-The check does not require gofunc. If the binary is missing, the report still includes the command a coding agent can run later.
+- A regressed benchmark gets an `inspect` step for each saved profile. AllocWatch profiles at most ten benchmarks per run. `file` is a path on the machine that ran the check.
+- A leaked package gets a `trace` step. Its directory is the module root, because gofunc copies that directory before it runs.
+
+The saved profiles hold only `alloc_objects` and `alloc_space`. The lab pages are `https://gofunc.xyz/lab/profiles` and `https://gofunc.xyz/lab/timeline`. Those pages open a local file and never fetch a path from the report.
+
+The check does not require gofunc, and a failed profile never changes the verdict.

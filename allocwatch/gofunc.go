@@ -1,214 +1,169 @@
 package main
 
 import (
-	"bytes"
-	"context"
 	"fmt"
-	"os"
+	"io"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
-	"time"
 )
 
-func buildGofunc(root, baseRoot string, doc Document, meta ReportMeta) GofuncJS {
-	out := GofuncJS{
-		Available: gofuncPresent(),
-		LabURL:    "https://gofunc.xyz/lab",
-		Steps:     []GofuncStep{},
-	}
-	if doc.Verdict != "fail" {
-		out.Steps = append(out.Steps, GofuncStep{
-			Title:   "Optional follow-up",
-			CLI:     "gofunc trace -dir . -- go test ./...",
-			OpenURL: "https://gofunc.xyz/lab/timeline",
-			MCP: map[string]any{
-				"tool": "run",
-				"arguments": map[string]any{
-					"dir":     absOr(root, "."),
-					"entry":   ".",
-					"mode":    "trace",
-					"command": []string{"go", "test", "./..."},
-				},
-			},
-			Note: "gofunc is optional. AllocWatch still passes or fails without it.",
-		})
-		return out
-	}
+const (
+	labURL      = "https://gofunc.xyz/lab"
+	profilesURL = "https://gofunc.xyz/lab/profiles"
+	timelineURL = "https://gofunc.xyz/lab/timeline"
+)
 
-	for _, bench := range doc.Benchmarks {
-		if bench.Verdict != "regressed" {
+// addFollowUp profiles regressed benchmarks and writes the next commands to
+// run. gofunc is never required: the commands are for a person or an agent.
+func addFollowUp(root string, doc *Document, meta ReportMeta) {
+	_, err := exec.LookPath("gofunc")
+	doc.Gofunc = GofuncJS{Available: err == nil, LabURL: labURL, Steps: []GofuncStep{}}
+
+	used := map[string]bool{}
+	profiled := 0
+	for i := range doc.Benchmarks {
+		b := &doc.Benchmarks[i]
+		if b.Verdict != "regressed" {
 			continue
 		}
-		dir := absOr(root, bench.Dir)
-		baseFile, headFile, note := captureBenchProfiles(root, baseRoot, meta.ProfileDir, bench)
-		if headFile != "" {
-			summary := ""
-			if out.Available {
-				summary = inspectWithGofunc(headFile)
-			}
-			out.Steps = append(out.Steps, GofuncStep{
-				Title:   "Inspect allocations for " + bench.Name,
-				CLI:     "gofunc inspect " + headFile,
-				File:    headFile,
-				OpenURL: "https://gofunc.xyz/lab/profiles",
-				Summary: summary,
-				Note:    note,
-				MCP: map[string]any{
-					"tool": "inspect",
-					"arguments": map[string]any{
-						"path": headFile,
-					},
-				},
-			})
-			if baseFile != "" {
-				out.Steps = append(out.Steps, GofuncStep{
-					Title:   "Compare the base allocation profile for " + bench.Name,
-					CLI:     "gofunc inspect " + baseFile,
-					File:    baseFile,
-					OpenURL: "https://gofunc.xyz/lab/profiles",
-					MCP: map[string]any{
-						"tool": "inspect",
-						"arguments": map[string]any{
-							"path": baseFile,
-						},
-					},
-				})
-			}
+		b.Reproduce = reproduceCommand(*b)
+		if meta.ProfileDir == "" || profiled == maxProfiled {
+			continue
 		}
-		out.Steps = append(out.Steps, GofuncStep{
-			Title:   "Trace the tests in " + bench.Package,
-			CLI:     fmt.Sprintf("gofunc trace -dir %s -- go test . -count=1", dir),
-			OpenURL: "https://gofunc.xyz/lab/timeline",
-			MCP: map[string]any{
-				"tool": "run",
-				"arguments": map[string]any{
-					"dir":     dir,
-					"entry":   ".",
-					"mode":    "trace",
-					"command": []string{"go", "test", ".", "-count=1"},
-				},
-			},
-			Note: "Use this when a goroutine leak needs a wait reason and a stack. gofunc is not required for the check.",
-		})
+		profiled++
+		p := profileBench(root, meta.BaseRoot, meta.ProfileDir, profileSlug(*b, used), *b)
+		b.Sites = p.sites
+		if p.head == "" {
+			continue
+		}
+		doc.Gofunc.Steps = append(doc.Gofunc.Steps, inspectStep("Inspect head allocations for "+b.Name, p.head, p.note))
+		if p.base != "" {
+			doc.Gofunc.Steps = append(doc.Gofunc.Steps, inspectStep("Compare with base for "+b.Name, p.base, ""))
+		}
 	}
-	if len(out.Steps) == 0 {
-		out.Steps = append(out.Steps, GofuncStep{
-			Title:   "Inspect the pull request with gofunc",
-			CLI:     "gofunc trace -dir . -- go test ./...",
-			OpenURL: "https://gofunc.xyz/lab",
-			MCP: map[string]any{
-				"tool": "run",
-				"arguments": map[string]any{
-					"dir":  absOr(root, "."),
-					"mode": "trace",
-				},
-			},
-		})
+	for _, leak := range doc.Leaks {
+		if leak.Verdict == "leaked" {
+			doc.Gofunc.Steps = append(doc.Gofunc.Steps, traceStep(root, leak))
+		}
 	}
-	return out
 }
 
-func gofuncPresent() bool {
-	_, err := exec.LookPath("gofunc")
-	return err == nil
+func inspectStep(title, file, note string) GofuncStep {
+	return GofuncStep{
+		Title:   title,
+		CLI:     "gofunc inspect " + shellQuote(file),
+		File:    file,
+		OpenURL: profilesURL,
+		Note:    note,
+		MCP:     map[string]any{"tool": "inspect", "arguments": map[string]any{"path": file}},
+	}
 }
 
-func absOr(root, rel string) string {
-	if rel == "" || rel == "." {
-		abs, err := filepath.Abs(root)
-		if err != nil {
-			return root
+func traceStep(root string, leak LeakJS) GofuncStep {
+	rel, pkg := moduleOf(root, leak.Dir)
+	mod := joinRoot(root, rel)
+	return GofuncStep{
+		Title:   "Trace the tests in " + leak.Package,
+		CLI:     fmt.Sprintf("gofunc trace -dir %s -- go test %s", shellQuote(mod), shellQuote(pkg)),
+		OpenURL: timelineURL,
+		Note:    "The trace lists goroutines that are still waiting when the tests end, with the line they stopped at.",
+		MCP: map[string]any{"tool": "run", "arguments": map[string]any{
+			"dir": mod, "mode": "trace", "command": []string{"go", "test", pkg},
+		}},
+	}
+}
+
+// moduleOf splits a package directory into its module directory and a ./ path,
+// both relative. gofunc copies the directory it is given before it runs, so
+// that directory has to hold the go.mod.
+func moduleOf(root, dir string) (string, string) {
+	pkg := "."
+	for at := path.Clean(filepath.ToSlash(dir)); ; at = path.Dir(at) {
+		if at == "." || fileExists(filepath.Join(joinRoot(root, at), "go.mod")) {
+			return at, pkg
 		}
-		return abs
+		if pkg == "." {
+			pkg = "./" + path.Base(at)
+		} else {
+			pkg = "./" + path.Base(at) + "/" + strings.TrimPrefix(pkg, "./")
+		}
+	}
+}
+
+func reproduceCommand(b BenchJS) string {
+	args := profileArgs(b.Name, profileIterations(b), "alloc.pprof")
+	for i, a := range args {
+		args[i] = shellQuote(a)
+	}
+	cmd := "go " + strings.Join(args, " ")
+	if b.Dir != "." && b.Dir != "" {
+		cmd = "cd " + shellQuote(b.Dir) + " && " + cmd
+	}
+	return cmd
+}
+
+// WriteFollowUp prints the same next steps to the log. Chainguard Checks keeps
+// no files after a run, so the log has to be enough to continue locally.
+func WriteFollowUp(w io.Writer, root string, doc Document) {
+	if doc.Verdict != "fail" {
+		return
+	}
+	for _, b := range doc.Benchmarks {
+		if b.Verdict != "regressed" {
+			continue
+		}
+		fmt.Fprintln(w)
+		if len(b.Sites) > 0 {
+			fmt.Fprintf(w, "New allocations per op in %s:\n", b.Name)
+			for _, s := range b.Sites {
+				fmt.Fprintf(w, "  +%d  %s\n", s.Allocs, s.Function)
+			}
+		}
+		fmt.Fprintf(w, "Profile %s on your machine, then open alloc.pprof at %s and pick alloc objects:\n  %s\n", b.Name, profilesURL, b.Reproduce)
+	}
+	for _, leak := range doc.Leaks {
+		if leak.Verdict != "leaked" {
+			continue
+		}
+		mod, pkg := moduleOf(root, leak.Dir)
+		fmt.Fprintf(w, "\nFind the goroutine left by %s, if you have gofunc:\n  gofunc trace -dir %s -- go test %s\n",
+			leak.Package, shellQuote(mod), shellQuote(pkg))
+	}
+}
+
+var unsafeSlug = regexp.MustCompile(`[^A-Za-z0-9_-]+`)
+
+// profileSlug names a profile after its package and benchmark. Two packages
+// can hold the same benchmark name, so a repeat gets a number.
+func profileSlug(b BenchJS, used map[string]bool) string {
+	base := strings.Trim(unsafeSlug.ReplaceAllString(b.Dir+"-"+b.Name, "-"), "-")
+	if len(base) > 100 {
+		base = base[:100]
+	}
+	slug := base
+	for i := 2; used[slug]; i++ {
+		slug = base + "-" + strconv.Itoa(i)
+	}
+	used[slug] = true
+	return slug
+}
+
+var plainArg = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
+
+func shellQuote(s string) string {
+	if plainArg.MatchString(s) {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+func joinRoot(root, rel string) string {
+	if abs, err := filepath.Abs(root); err == nil {
+		root = abs
 	}
 	return filepath.Join(root, filepath.FromSlash(rel))
-}
-
-func safeBenchName(name string) bool {
-	if !strings.HasPrefix(name, "Benchmark") || strings.Contains(name, "..") {
-		return false
-	}
-	for _, c := range name {
-		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '/' {
-			continue
-		}
-		return false
-	}
-	return true
-}
-
-func captureBenchProfiles(root, baseRoot, dir string, bench BenchJS) (string, string, string) {
-	if dir == "" || !safeBenchName(bench.Name) {
-		return "", "", "profile capture skipped: unsafe benchmark name"
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", "", "could not create the profile directory"
-	}
-	slug := strings.ReplaceAll(bench.Name, "/", "_")
-	head := filepath.Join(dir, "head-"+slug+".alloc.pprof")
-	note := runMemProfile(absOr(root, bench.Dir), bench.Name, head)
-	base := ""
-	if baseRoot != "" {
-		candidate := filepath.Join(dir, "base-"+slug+".alloc.pprof")
-		if msg := runMemProfile(absOr(baseRoot, bench.Dir), bench.Name, candidate); msg == "" {
-			base = candidate
-		} else if note == "" {
-			note = msg
-		}
-	}
-	if _, err := os.Stat(head); err != nil {
-		head = ""
-	}
-	return base, head, note
-}
-
-func runMemProfile(pkgDir, bench, out string) string {
-	if _, err := os.Stat(pkgDir); err != nil {
-		return "profile capture skipped: package directory is missing"
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "go", "test",
-		"-bench=^"+bench+"$",
-		"-benchmem",
-		"-count=1",
-		"-benchtime=20x",
-		"-run=^$",
-		"-memprofile="+out,
-		".",
-	)
-	cmd.Dir = pkgDir
-	cmd.Env = append(os.Environ(), "GOTOOLCHAIN=local")
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	cmd.Stdout = &stderr
-	if err := cmd.Run(); err != nil {
-		msg := strings.TrimSpace(stderr.String())
-		if len(msg) > 400 {
-			msg = msg[len(msg)-400:]
-		}
-		return "profile capture failed: " + msg
-	}
-	if _, err := os.Stat(out); err != nil {
-		return "profile capture finished without a profile file"
-	}
-	return ""
-}
-
-func inspectWithGofunc(path string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "gofunc", "inspect", path)
-	var buf bytes.Buffer
-	cmd.Stdout = &buf
-	cmd.Stderr = &buf
-	if err := cmd.Run(); err != nil {
-		return ""
-	}
-	text := strings.TrimSpace(buf.String())
-	if len(text) > 4000 {
-		text = text[:4000]
-	}
-	return text
 }

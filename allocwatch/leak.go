@@ -189,22 +189,6 @@ func allocwatchGoroutines() int {
 `, pkg, quoted)
 }
 
-func readLeakDelta(path string) (int, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return 0, err
-	}
-	text := strings.TrimSpace(string(data))
-	n, err := strconv.Atoi(text)
-	if err != nil {
-		return 0, fmt.Errorf("leak result %s: %w", path, err)
-	}
-	if n < 0 {
-		n = 0
-	}
-	return n, nil
-}
-
 // CompareLeaks fails a package when head leftover goroutines exceed base
 // leftover goroutines by more than slack. A missing base result is treated
 // as zero leftover goroutines.
