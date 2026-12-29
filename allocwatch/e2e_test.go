@@ -51,6 +51,49 @@ func TestE2EVetFindingIsDiffAware(t *testing.T) {
 	}
 }
 
+func TestE2ERaceOnBothSidesNeverFails(t *testing.T) {
+	if testing.Short() || !hasCCompiler() {
+		t.Skip("needs a C compiler")
+	}
+	base, head := t.TempDir(), t.TempDir()
+	for _, root := range []string{base, head} {
+		writeFile(t, filepath.Join(root, "go.mod"), "module example.com/demo\n\ngo 1.22\n")
+		writeFile(t, filepath.Join(root, "demo.go"), "package demo\n\ntype Store struct{ n int }\n\nfunc (s *Store) Put()     { s.n++ }\nfunc (s *Store) Drop()    { s.n-- }\nfunc (s *Store) Len() int { return s.n }\n")
+		writeFile(t, filepath.Join(root, "demo_test.go"), `package demo
+
+import (
+	"sync"
+	"testing"
+)
+
+func TestStore(t *testing.T) {
+	var s Store
+	var wg sync.WaitGroup
+	for _, f := range []func(){s.Put, s.Drop, func() { s.Len() }} {
+		wg.Add(1)
+		go func(f func()) {
+			defer wg.Done()
+			for i := 0; i < 50; i++ {
+				f()
+			}
+		}(f)
+	}
+	wg.Wait()
+}
+`)
+	}
+	res, err := RunAnalysis(AnalyzeConfig{Root: head, BaseRoot: base, Work: t.TempDir(), Race: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Findings) == 0 {
+		t.Skipf("the race detector reported nothing: %q", res.Skipped)
+	}
+	if n := newFindings(res.Findings); len(n) != 0 {
+		t.Fatalf("the same race on base and head must not fail: %+v", n)
+	}
+}
+
 func TestE2EVulnerableDependency(t *testing.T) {
 	if _, err := exec.LookPath("go"); err != nil {
 		t.Skip("go is not installed")

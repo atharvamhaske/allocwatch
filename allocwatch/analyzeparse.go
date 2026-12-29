@@ -12,9 +12,11 @@ import (
 )
 
 var (
-	vetLine  = regexp.MustCompile(`^(?:vet:\s+)?(.+?):(\d+)(?::(\d+))?:\s+(.*)$`)
-	raceHead = regexp.MustCompile(`(?i)^WARNING: DATA RACE`)
-	raceFunc = regexp.MustCompile(`^\s*([A-Za-z0-9_./]+)\(`)
+	vetLine   = regexp.MustCompile(`^(?:vet:\s+)?(.+?):(\d+)(?::(\d+))?:\s+(.*)$`)
+	raceHead  = regexp.MustCompile(`(?i)^WARNING: DATA RACE`)
+	framePath = regexp.MustCompile(`^\s*(.+\.go):(\d+)`)
+	raceSide  = regexp.MustCompile(`(?i)^(?:previous )?(?:atomic )?(?:read|write) at 0x`)
+	raceWrap  = regexp.MustCompile(`\.(?:func|gowrap|deferwrap)\d.*$`)
 )
 
 func parseVetOutput(root, module string, raw []byte) []Finding {
@@ -271,9 +273,9 @@ func parseRaceOutput(root, module, pkg string, raw []byte) []Finding {
 	var out []Finding
 	chunks := strings.Split(text, "WARNING: DATA RACE")
 	for _, chunk := range chunks[1:] {
-		file, line, sig := raceSite(root, module, chunk)
-		if sig == "" {
-			sig = pkg
+		file, line, sites := raceSites(root, module, chunk)
+		if len(sites) == 0 {
+			sites = []string{pkg}
 		}
 		msg := "data race"
 		if pkg != "" {
@@ -286,39 +288,54 @@ func parseRaceOutput(root, module, pkg string, raw []byte) []Finding {
 			Rule:     "data-race",
 			Message:  msg,
 			URL:      "https://go.dev/doc/articles/race_detector",
-			Key:      findingKey("race", "data-race", file, sig),
+			Sites:    sites,
 		})
 	}
 	return out
 }
 
-func raceSite(root, module, chunk string) (string, int, string) {
+// raceSites reads the two accesses in one race report. Each site is the file
+// and function in the repository that touched the memory. Line numbers and
+// closure numbers are left out, because an unrelated edit moves them.
+func raceSites(root, module, chunk string) (string, int, []string) {
 	var file string
 	var line int
-	var funcs []string
-	for _, raw := range strings.Split(chunk, "\n") {
-		row := strings.TrimSpace(raw)
-		if m := raceFunc.FindStringSubmatch(raw); m != nil && len(funcs) < 8 {
-			funcs = append(funcs, m[1])
+	var sites []string
+	lines := strings.Split(chunk, "\n")
+	for i := 0; i < len(lines); i++ {
+		if !raceSide.MatchString(strings.TrimSpace(lines[i])) {
+			continue
 		}
-		if i := strings.LastIndex(row, ".go:"); i >= 0 {
-			pathPart := row[:i+3]
-			rest := row[i+4:]
-			n := 0
-			for _, c := range rest {
-				if c < '0' || c > '9' {
-					break
+		top := ""
+		for i++; i+1 < len(lines) && strings.TrimSpace(lines[i]) != ""; i += 2 {
+			fn := strings.TrimSuffix(strings.TrimSpace(lines[i]), "()")
+			fn = raceWrap.ReplaceAllString(fn, "")
+			if top == "" {
+				top = fn
+			}
+			if path, n := framePos(root, module, lines[i+1]); path != "" {
+				if file == "" {
+					file, line = path, n
 				}
-				n = n*10 + int(c-'0')
+				top = path + " " + fn
+				break
 			}
-			rel := moduleRel(root, module, pathPart)
-			if rel != "" && file == "" {
-				file = rel
-				line = n
-			}
+		}
+		// The detector prints "[failed to restore the stack]" when it lost one.
+		if top != "" && top[0] != '[' {
+			sites = append(sites, top)
 		}
 	}
-	return file, line, strings.Join(funcs, ">")
+	return file, line, sites
+}
+
+func framePos(root, module, row string) (string, int) {
+	m := framePath.FindStringSubmatch(row)
+	if m == nil {
+		return "", 0
+	}
+	n, _ := strconv.Atoi(m[2])
+	return moduleRel(root, module, m[1]), n
 }
 
 func skipNote(analyzer, reason string) string {

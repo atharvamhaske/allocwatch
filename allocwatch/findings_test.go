@@ -76,6 +76,64 @@ Read at 0x00c0000140a0 by goroutine 8:
 	}
 }
 
+const raceReadPut = `
+WARNING: DATA RACE
+Read at 0x00c0000a6348 by goroutine 9:
+  example.com/demo.(*Store).Len()
+      /tmp/repo/store.go:21 +0xa5
+  example.com/demo.TestStore.func2()
+      /tmp/repo/store_test.go:16 +0xa0
+
+Previous write at 0x00c0000a6348 by goroutine 10:
+  example.com/demo.(*Store).Put()
+      /tmp/repo/store.go:12 +0xbd
+  example.com/demo.TestStore.func1()
+      /tmp/repo/store_test.go:16 +0xa0
+
+Goroutine 9 (running) created at:
+  example.com/demo.TestStore()
+      /tmp/repo/store_test.go:13 +0x7a
+==================
+`
+
+func TestRaceIsMatchedByEitherSite(t *testing.T) {
+	base := parseRaceOutput("/tmp/repo", ".", "example.com/demo", []byte(raceReadPut))
+	if len(base) != 1 || strings.Join(base[0].Sites, "|") != "store.go example.com/demo.(*Store).Len|store.go example.com/demo.(*Store).Put" {
+		t.Fatalf("sites %+v", base)
+	}
+
+	// The same race on another run: Put races with Drop this time, it is
+	// reported twice, and the lines have moved.
+	again := strings.NewReplacer("Len()", "Drop()", "Read at", "Write at", ":21", ":31", ":12", ":19", "func1", "func4").Replace(raceReadPut)
+	got := DiffFindings(base, parseRaceOutput("/tmp/repo", ".", "example.com/demo", []byte(again+again)))
+	if len(got) != 2 || len(newFindings(got)) != 0 {
+		t.Fatalf("the same race must stay existing: %+v", got)
+	}
+
+	other := strings.NewReplacer("Len()", "Keys()", "Put()", "Reset()").Replace(raceReadPut)
+	got = DiffFindings(base, parseRaceOutput("/tmp/repo", ".", "example.com/demo", []byte(other)))
+	if len(newFindings(got)) != 1 {
+		t.Fatalf("a race between two other methods is new: %+v", got)
+	}
+}
+
+func TestRaceSiteIsTheFirstFrameInTheRepository(t *testing.T) {
+	rows := parseRaceOutput("/tmp/repo", "demo", "example.com/demo", []byte(`
+WARNING: DATA RACE
+Write at 0x00c000109020 by goroutine 8:
+  runtime.mapassign_fast64()
+      /usr/local/go/src/internal/runtime/maps/runtime_fast64.go:196 +0x0
+  example.com/demo.(*Store).Set()
+      /tmp/repo/demo/store.go:8 +0x9e
+
+Previous write at 0x00c000109020 by main goroutine:
+  [failed to restore the stack]
+`))
+	if len(rows) != 1 || rows[0].File != "demo/store.go" || rows[0].Line != 8 || len(rows[0].Sites) != 1 {
+		t.Fatalf("race %+v", rows)
+	}
+}
+
 func TestFindingSanitizesUntrustedOutput(t *testing.T) {
 	f := sanitizeFinding(Finding{
 		File:     "../etc/passwd",
@@ -103,6 +161,9 @@ func TestModuleRelPrefixesPackageFiles(t *testing.T) {
 	}
 	if got := moduleRel("/tmp/repo", "demo", "/tmp/repo/demo/handler.go"); got != "demo/handler.go" {
 		t.Fatalf("got %q", got)
+	}
+	if got := moduleRel("/tmp/repo", "demo", "/usr/local/go/src/sync/mutex.go"); got != "" {
+		t.Fatalf("a file outside the repository got %q", got)
 	}
 }
 

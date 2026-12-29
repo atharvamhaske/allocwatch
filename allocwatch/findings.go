@@ -27,6 +27,9 @@ type Finding struct {
 	URL      string `json:"url"`
 	Status   string `json:"status"`
 	Key      string `json:"-"`
+	// Sites are the two places a data race touches. They replace the key,
+	// because the detector does not report the same pair on every run.
+	Sites []string `json:"-"`
 }
 
 var (
@@ -86,21 +89,31 @@ func cleanRel(file string) string {
 }
 
 // DiffFindings marks each head finding as new or existing. A finding is
-// existing when the same stable key was already present on base.
+// existing when the same stable key was already present on base. A race is
+// existing when base has a race at either of its two sites.
 func DiffFindings(base, head []Finding) []Finding {
 	seen := map[string]int{}
+	racy := map[string]bool{}
 	for _, f := range base {
 		seen[f.stableKey()]++
+		for _, site := range f.Sites {
+			racy[site] = true
+		}
 	}
 	out := make([]Finding, 0, len(head))
 	for _, f := range head {
 		f = sanitizeFinding(f)
 		key := f.stableKey()
-		if seen[key] > 0 {
+		f.Status = "new"
+		if len(f.Sites) > 0 {
+			for _, site := range f.Sites {
+				if racy[site] {
+					f.Status = "existing"
+				}
+			}
+		} else if seen[key] > 0 {
 			f.Status = "existing"
 			seen[key]--
-		} else {
-			f.Status = "new"
 		}
 		f.Key = key
 		out = append(out, f)
@@ -180,7 +193,11 @@ func moduleRel(root, module, file string) string {
 	if file == "" {
 		return ""
 	}
-	if rel := relToRoot(root, file); rel != "" && (strings.Contains(file, "/") || module == "" || module == ".") {
+	rel := relToRoot(root, file)
+	if rel == "" && path.IsAbs(file) {
+		return ""
+	}
+	if rel != "" && (strings.Contains(file, "/") || module == "" || module == ".") {
 		if module != "" && module != "." && !strings.HasPrefix(rel, module+"/") && rel != module {
 			joined := module + "/" + strings.TrimPrefix(rel, "./")
 			if safeFindingPath(joined) != "" {
@@ -189,7 +206,7 @@ func moduleRel(root, module, file string) string {
 		}
 		return rel
 	}
-	rel := strings.TrimPrefix(strings.ReplaceAll(file, "\\", "/"), "./")
+	rel = strings.TrimPrefix(strings.ReplaceAll(file, "\\", "/"), "./")
 	if module != "" && module != "." {
 		rel = module + "/" + rel
 	}
