@@ -53,7 +53,7 @@ The check may only reach `proxy.golang.org` and `sum.golang.org`. A module with 
 
 ## Sample output
 
-After a change that adds allocations and leaks a goroutine:
+After a change that adds allocations and leaks a goroutine, on Go 1.26:
 
 ```
 demo/handler_test.go:21 BenchmarkEncode allocs/op 9 -> 15 (+67%)

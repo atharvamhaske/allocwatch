@@ -303,7 +303,7 @@ declare -A base_vendor_of=()
 declare -A base_bench_pkg=()
 declare -A base_leak_main=()
 
-while IFS=$'\t' read -r kind a b c d e; do
+while IFS=$'\t' read -r kind a b c _ e; do
   [ -n "${kind:-}" ] || continue
   case "$kind" in
     module)
@@ -314,7 +314,7 @@ while IFS=$'\t' read -r kind a b c d e; do
 done < "$scan_file"
 
 if [ -f "$base_scan" ] && ! grep -qx 'none' "$base_scan"; then
-  while IFS=$'\t' read -r kind a b c d e; do
+  while IFS=$'\t' read -r kind a b c _ e; do
     [ -n "${kind:-}" ] || continue
     case "$kind" in
       module)
@@ -330,7 +330,7 @@ if [ -f "$base_scan" ] && ! grep -qx 'none' "$base_scan"; then
   done < "$base_scan"
 fi
 
-while IFS=$'\t' read -r kind a b c d e; do
+while IFS=$'\t' read -r kind a b c _ e; do
   [ -n "${kind:-}" ] || continue
   case "$kind" in
     bench)
