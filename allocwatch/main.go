@@ -125,6 +125,7 @@ func cmdReport(args []string) (int, error) {
 	headBench := fs.String("head-bench", "", "head benchmark output")
 	baseLeak := fs.String("base-leak", "", "base leak results")
 	headLeak := fs.String("head-leak", "", "head leak results")
+	procs := fs.Int("procs", 1, "GOMAXPROCS the benchmarks ran with")
 	allocsPct := fs.String("allocs-pct", "10", "allocs/op percent threshold")
 	allocsMin := fs.String("allocs-min", "1", "allocs/op minimum absolute rise")
 	bytesPct := fs.String("bytes-pct", "10", "B/op percent threshold")
@@ -173,13 +174,13 @@ func cmdReport(args []string) (int, error) {
 		LeakSlack:  int(slackF),
 	}
 	if *baseBench != "" {
-		in.BaseBench, err = loadBenchFile(*baseBench)
+		in.BaseBench, err = loadBenchFile(*baseBench, *procs)
 		if err != nil {
 			return 2, err
 		}
 	}
 	if *headBench != "" {
-		in.HeadBench, err = loadBenchFile(*headBench)
+		in.HeadBench, err = loadBenchFile(*headBench, *procs)
 		if err != nil {
 			return 2, err
 		}

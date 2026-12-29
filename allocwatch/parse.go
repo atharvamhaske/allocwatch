@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -11,9 +12,10 @@ import (
 // Sample is one -benchmem measurement from go test output.
 // Ns is shown in reports and is never used as a gate.
 type Sample struct {
-	Allocs float64
-	Bytes  float64
-	Ns     float64
+	Iterations int
+	Allocs     float64
+	Bytes      float64
+	Ns         float64
 }
 
 // BenchRun holds every sample seen for one benchmark in one package.
@@ -27,15 +29,26 @@ func (b BenchRun) Key() string {
 	return b.Package + "\t" + b.Name
 }
 
-// ParseBenchOutput reads `go test -bench -benchmem -count=N` text.
+// resultPart finds the numbers of a result line. A benchmark that prints or
+// logs puts its own text between the name and these numbers, and a count of ten
+// digits has no space in front.
+var resultPart = regexp.MustCompile(`(?:^|\D)(\d+\s+[\d.]+ ns/op\s.*)$`)
+
+// namePart finds the name go test prints before it runs a benchmark. The tab
+// tells it apart from text of the benchmark that starts with the same word.
+var namePart = regexp.MustCompile(`^(Benchmark\S*) *\t`)
+
+// ParseBenchOutput reads `go test -bench -benchmem` text. procs is the
+// GOMAXPROCS the benchmarks ran with, which go test adds to every name.
 // It ignores timing lines that do not carry allocs/op and B/op.
-func ParseBenchOutput(r io.Reader) ([]BenchRun, error) {
+func ParseBenchOutput(r io.Reader, procs int) ([]BenchRun, error) {
 	sc := bufio.NewScanner(r)
-	// Benchmark lines are short. A large buffer still protects against
-	// unexpected compiler or test output mixed into the file.
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	// Result lines are short, but a benchmark can print megabytes without a
+	// newline in front of one.
+	sc.Buffer(make([]byte, 0, 64*1024), 64<<20)
 
 	pkg := ""
+	pending := ""
 	order := []string{}
 	byKey := map[string]*BenchRun{}
 
@@ -46,16 +59,24 @@ func ParseBenchOutput(r io.Reader) ([]BenchRun, error) {
 		}
 		if strings.HasPrefix(line, "pkg: ") {
 			pkg = strings.TrimSpace(strings.TrimPrefix(line, "pkg: "))
-			continue
-		}
-		if p, ok := packageFromResultLine(line); ok {
-			pkg = p
+			pending = ""
 			continue
 		}
 		name, sample, ok := parseBenchLine(line)
 		if !ok {
-			continue
+			if m := namePart.FindStringSubmatch(sc.Text()); m != nil {
+				pending = m[1]
+			}
+			m := resultPart.FindStringSubmatch(line)
+			if pending == "" || m == nil {
+				continue
+			}
+			if name, sample, ok = parseBenchLine(pending + " " + m[1]); !ok {
+				continue
+			}
 		}
+		pending = ""
+		name = stripProcs(name, procs)
 		if pkg == "" {
 			return nil, fmt.Errorf("benchmark %s appeared before a package name", name)
 		}
@@ -79,19 +100,6 @@ func ParseBenchOutput(r io.Reader) ([]BenchRun, error) {
 	return out, nil
 }
 
-func packageFromResultLine(line string) (string, bool) {
-	fields := strings.Fields(line)
-	if len(fields) < 2 {
-		return "", false
-	}
-	switch fields[0] {
-	case "ok", "FAIL", "?":
-		return fields[1], true
-	default:
-		return "", false
-	}
-}
-
 func parseBenchLine(line string) (string, Sample, bool) {
 	fields := strings.Fields(line)
 	if len(fields) < 4 {
@@ -102,11 +110,12 @@ func parseBenchLine(line string) (string, Sample, bool) {
 		return "", Sample{}, false
 	}
 	// The iteration count is the second field and must be an integer.
-	if _, err := strconv.Atoi(fields[1]); err != nil {
+	iterations, err := strconv.Atoi(fields[1])
+	if err != nil {
 		return "", Sample{}, false
 	}
 
-	var sample Sample
+	sample := Sample{Iterations: iterations}
 	var sawAllocs, sawBytes bool
 	for i := 2; i < len(fields); i++ {
 		switch fields[i] {
@@ -135,22 +144,16 @@ func parseBenchLine(line string) (string, Sample, bool) {
 	if !sawAllocs || !sawBytes {
 		return "", Sample{}, false
 	}
-	return stripCPUSuffix(rawName), sample, true
+	return rawName, sample, true
 }
 
-// stripCPUSuffix removes the -N GOMAXPROCS suffix that go test adds.
-// Sub-benchmark names keep their slash path: BenchmarkFoo/bar-8 -> BenchmarkFoo/bar.
-func stripCPUSuffix(name string) string {
-	i := strings.LastIndex(name, "-")
-	if i <= 0 || i == len(name)-1 {
+// stripProcs removes the -N GOMAXPROCS suffix that go test adds when N is not 1.
+// Any other number is part of the name: size-128 and size-1024 are two benchmarks.
+func stripProcs(name string, procs int) string {
+	if procs <= 1 {
 		return name
 	}
-	for _, c := range name[i+1:] {
-		if c < '0' || c > '9' {
-			return name
-		}
-	}
-	return name[:i]
+	return strings.TrimSuffix(name, "-"+strconv.Itoa(procs))
 }
 
 func median(values []float64) float64 {

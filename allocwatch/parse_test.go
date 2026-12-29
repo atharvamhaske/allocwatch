@@ -18,7 +18,7 @@ BenchmarkCopy-8     	  500000	      2000 ns/op	     8.50 MB/s	    1024 B/op	    
 PASS
 ok  	example.com/demo	1.234s
 `
-	runs, err := ParseBenchOutput(strings.NewReader(in))
+	runs, err := ParseBenchOutput(strings.NewReader(in), 8)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,10 +45,10 @@ ok  	example.com/demo	1.234s
 func TestParseSubBenchmarkAndEvenMedian(t *testing.T) {
 	in := `
 pkg: example.com/demo
-BenchmarkEncode/json-4   	 100	 10 ns/op	 80 B/op	 2 allocs/op
-BenchmarkEncode/json-4   	 100	 11 ns/op	 90 B/op	 4 allocs/op
+BenchmarkEncode/json-8   	 100	 10 ns/op	 80 B/op	 2 allocs/op
+BenchmarkEncode/json-8   	 100	 11 ns/op	 90 B/op	 4 allocs/op
 `
-	runs, err := ParseBenchOutput(strings.NewReader(in))
+	runs, err := ParseBenchOutput(strings.NewReader(in), 8)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ pkg: example.com/demo
 BenchmarkEncode-8   	 1000000	      1100 ns/op
 PASS
 `
-	runs, err := ParseBenchOutput(strings.NewReader(in))
+	runs, err := ParseBenchOutput(strings.NewReader(in), 8)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,22 +77,30 @@ PASS
 
 func TestParseRejectsBenchmarkBeforePackage(t *testing.T) {
 	in := "BenchmarkEncode-8   	 100	 10 ns/op	 80 B/op	 2 allocs/op\n"
-	_, err := ParseBenchOutput(strings.NewReader(in))
+	_, err := ParseBenchOutput(strings.NewReader(in), 8)
 	if err == nil {
 		t.Fatal("expected error")
 	}
 }
 
-func TestStripCPUSuffix(t *testing.T) {
-	cases := map[string]string{
-		"BenchmarkEncode-8":       "BenchmarkEncode",
-		"BenchmarkEncode/json-16": "BenchmarkEncode/json",
-		"BenchmarkEncode":         "BenchmarkEncode",
-		"Benchmark-Foo-8":         "Benchmark-Foo",
+func TestStripProcs(t *testing.T) {
+	cases := []struct {
+		in    string
+		procs int
+		want  string
+	}{
+		{"BenchmarkEncode-8", 8, "BenchmarkEncode"},
+		{"BenchmarkEncode/json-16", 16, "BenchmarkEncode/json"},
+		{"BenchmarkEncode", 8, "BenchmarkEncode"},
+		{"Benchmark-Foo-8", 8, "Benchmark-Foo"},
+		{"BenchmarkCopy/size-1024-4", 4, "BenchmarkCopy/size-1024"},
+		// go test adds no suffix on one CPU, so these numbers are real names.
+		{"BenchmarkCopy/size-1024", 1, "BenchmarkCopy/size-1024"},
+		{"BenchmarkCopy/size-1", 1, "BenchmarkCopy/size-1"},
 	}
-	for in, want := range cases {
-		if got := stripCPUSuffix(in); got != want {
-			t.Errorf("stripCPUSuffix(%q) = %q, want %q", in, got, want)
+	for _, c := range cases {
+		if got := stripProcs(c.in, c.procs); got != c.want {
+			t.Errorf("stripProcs(%q, %d) = %q, want %q", c.in, c.procs, got, c.want)
 		}
 	}
 }
@@ -103,5 +111,29 @@ func TestMedianEmptyAndSingle(t *testing.T) {
 	}
 	if median([]float64{7}) != 7 {
 		t.Fatal("single value median")
+	}
+}
+
+func TestParseBenchmarksThatPrint(t *testing.T) {
+	const numbers = "     500\t      2314 ns/op\t     512 B/op\t       3 allocs/op\n"
+	big := strings.TrimSpace(strings.Replace(numbers, "500", "1000000000", 1))
+	for name, in := range map[string]string{
+		"plain":                "BenchmarkEncode-8 \t" + numbers,
+		"on lines of its own":  "BenchmarkEncode-8 \tstarting\nBenchmarks are fun\nstill going\n" + numbers,
+		"without a newline":    "BenchmarkEncode-8 \tstarting starting" + numbers,
+		"megabytes at a time":  "BenchmarkEncode-8 \t" + strings.Repeat("x", 3<<20) + "\n" + numbers,
+		"up against the count": "BenchmarkEncode-8 \t....." + big + "\n",
+		"numbers of its own":   "BenchmarkEncode-8 \ttook 12 ns/op\n" + numbers,
+		"an unfinished result": "BenchmarkLost-8 \t\nBenchmarkEncode-8 \t" + numbers,
+	} {
+		runs, err := ParseBenchOutput(strings.NewReader("pkg: example.com/demo\n"+in), 8)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if len(runs) != 1 || runs[0].Name != "BenchmarkEncode" || len(runs[0].Samples) != 1 ||
+			runs[0].Samples[0].Allocs != 3 || runs[0].Samples[0].Bytes != 512 || runs[0].Samples[0].Iterations < 500 {
+			t.Errorf("%s: got %+v", name, runs)
+		}
 	}
 }

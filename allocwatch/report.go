@@ -296,13 +296,13 @@ func sanitizeAnnotation(msg string) string {
 	return msg
 }
 
-func loadBenchFile(path string) ([]BenchRun, error) {
+func loadBenchFile(path string, procs int) ([]BenchRun, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	return ParseBenchOutput(f)
+	return ParseBenchOutput(f, procs)
 }
 
 func loadLeakFile(path string) ([]LeakResult, error) {

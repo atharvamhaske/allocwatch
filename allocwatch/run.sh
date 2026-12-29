@@ -370,6 +370,7 @@ set +e
   -root "$root" \
   -base-bench "$base_bench" \
   -head-bench "$head_bench" \
+  -procs "${GOMAXPROCS:-$(nproc)}" \
   -base-leak "$base_leak" \
   -head-leak "$head_leak" \
   -findings "$findings_file" \
