@@ -4,6 +4,8 @@
 //   passes data to a page. The scripts of each page move into one file.
 // - The server lets browsers keep everything under assets/ for good, so the
 //   files with a hash in their name go there.
+// - The font licenses ask that the license travels with the fonts, so each one
+//   goes into font-licenses.txt.
 import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -40,3 +42,10 @@ for (const file of await readdir(out)) {
   await writeFile(path.join(out, script), code);
   await writeFile(path.join(out, file), page);
 }
+
+const fonts = path.join(import.meta.dirname, "..", "node_modules", "@fontsource");
+const licenses = (await readdir(fonts)).map(async (font) => {
+  const text = await readFile(path.join(fonts, font, "LICENSE"), "utf8");
+  return `${font}\n\n${text.trim()}\n`;
+});
+await writeFile(path.join(out, "font-licenses.txt"), (await Promise.all(licenses)).join(`\n${"=".repeat(60)}\n\n`));
