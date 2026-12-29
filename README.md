@@ -6,7 +6,7 @@ The check is named `allocwatch`. On a pull request it shows up as `presubmit / c
 
 This is an early prototype for the WeMakeDevs Checkmate hackathon.
 
-![A failed report: one benchmark went from 9 to 15 allocs/op](docs/report_1280.png)
+![A failed report: one benchmark went from 10 to 16 allocs/op](docs/report_1280.png)
 
 ## What it does
 
@@ -62,17 +62,20 @@ The check may reach `proxy.golang.org`, `sum.golang.org`, and `vuln.go.dev`. The
 
 ## Sample output
 
-After a change that adds allocations and leaks a goroutine, on Go 1.26:
+After a change that adds allocations and leaks a goroutine, on Go 1.27:
 
 ```
-demo/handler_test.go:21 BenchmarkEncode allocs/op 9 -> 15 (+67%)
-demo/handler_test.go:21 BenchmarkEncode B/op 1008 -> 1691 (+68%)
+demo/handler_test.go:21 BenchmarkEncode allocs/op 10 -> 16 (+60%)
+demo/handler_test.go:21 BenchmarkEncode B/op 1032 -> 1697 (+64%)
 demo/handler.go:22 allocwatch/demo leftover goroutines 0 -> 1
+
+New static analysis findings
+demo/handler.go:19 staticcheck S1025: the argument's underlying type is a slice of bytes, should use a simple conversion instead of fmt.Sprintf
 
 New allocations per op in BenchmarkEncode:
   +3  allocwatch/demo.Encode
   +1  runtime.mallocgc
-  +1  encoding/json.Marshal
+  +1  bytes.Clone
   +1  fmt.Sprintf
 ```
 
@@ -261,7 +264,7 @@ go func() {
 }()
 ```
 
-The test still passes. AllocWatch fails on the allocations and on the goroutine.
+The test still passes. AllocWatch fails on the allocations, on the goroutine, and on the `fmt.Sprintf` that staticcheck reports as S1025.
 
 To plant a static analysis failure, add this to `Encode` instead, and leave the allocations alone:
 
