@@ -155,7 +155,7 @@ const cases: { unit: keyof typeof gate; base: number; head: number; why: string 
   { unit: "allocs/op", base: 9, head: 10, why: "Past both gates" },
   { unit: "allocs/op", base: 400, head: 420, why: "Under 10%" },
   { unit: "B/op", base: 120, head: 160, why: "Under 64 bytes" },
-  { unit: "allocs/op", base: 0, head: 1, why: "Zero is a promise" },
+  { unit: "allocs/op", base: 0, head: 1, why: "No percent gate from 0" },
 ];
 
 function fails({ unit, base, head }: (typeof cases)[number]): boolean {
