@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -163,5 +164,28 @@ func TestDocsNameTheCheckFile(t *testing.T) {
 				t.Errorf("%s does not mention %q", file, want)
 			}
 		}
+	}
+}
+
+// macOS ships bash 3.2, which has no associative arrays.
+func TestRunNamesAnOldBash(t *testing.T) {
+	raw, err := os.ReadFile("run.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	guard := strings.Index(string(raw), "BASH_VERSINFO")
+	if first := strings.Index(string(raw), "declare -A"); guard < 0 || first < guard {
+		t.Error("the bash version is checked too late")
+	}
+	old := os.Getenv("ALLOCWATCH_TEST_BASH3")
+	if old == "" && runtime.GOOS == "darwin" {
+		old = "/bin/bash"
+	}
+	if old == "" {
+		t.Skip("set ALLOCWATCH_TEST_BASH3 to a bash 3 binary to run it")
+	}
+	out, err := exec.Command(old, "run.sh").CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "It needs bash 4 or newer") {
+		t.Errorf("%v: %s", err, out)
 	}
 }

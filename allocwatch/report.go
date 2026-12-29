@@ -111,12 +111,12 @@ func WriteReport(w io.Writer, in ReportInput) (bool, error) {
 		failed = true
 		if c.Allocs.Failed {
 			line := RegressionLine(c, c.Allocs)
-			fmt.Fprintln(w, line)
+			fmt.Fprintln(w, plainLine(line))
 			findings = append(findings, line)
 		}
 		if c.Bytes.Failed {
 			line := RegressionLine(c, c.Bytes)
-			fmt.Fprintln(w, line)
+			fmt.Fprintln(w, plainLine(line))
 			findings = append(findings, line)
 		}
 	}
@@ -124,7 +124,7 @@ func WriteReport(w io.Writer, in ReportInput) (bool, error) {
 		failed = true
 		line := fmt.Sprintf("%s:%d %s leftover goroutines %d -> %d",
 			leak.File, leak.Line, leak.Package, leak.BaseDelta, leak.HeadDelta)
-		fmt.Fprintln(w, line)
+		fmt.Fprintln(w, plainLine(line))
 		findings = append(findings, line)
 	}
 
@@ -141,7 +141,7 @@ func WriteReport(w io.Writer, in ReportInput) (bool, error) {
 		fmt.Fprintln(w, "New static analysis findings")
 		for _, f := range newStatic {
 			line := formatFinding(f)
-			fmt.Fprintln(w, line)
+			fmt.Fprintln(w, plainLine(line))
 			findings = append(findings, line)
 		}
 		fmt.Fprintln(w)
@@ -149,7 +149,7 @@ func WriteReport(w io.Writer, in ReportInput) (bool, error) {
 		fmt.Fprintf(w, "Static analysis: %d existing finding(s), none new.\n\n", len(in.Findings))
 	}
 	for _, note := range in.AnalyzeSkipped {
-		fmt.Fprintln(w, note)
+		fmt.Fprintln(w, plainLine(note))
 	}
 	if len(in.AnalyzeSkipped) > 0 {
 		fmt.Fprintln(w)
@@ -213,10 +213,10 @@ func WriteReport(w io.Writer, in ReportInput) (bool, error) {
 	}
 
 	for _, note := range addedRemovedNotes(cmps) {
-		fmt.Fprintln(w, note)
+		fmt.Fprintln(w, plainLine(note))
 	}
 	for _, line := range noisyNotes(cmps) {
-		fmt.Fprintln(w, line)
+		fmt.Fprintln(w, plainLine(line))
 	}
 	for _, pkg := range in.SkippedLeak {
 		fmt.Fprintf(w, "Leak check skipped for %s: package already has TestMain.\n", pkg)
@@ -246,7 +246,8 @@ func WriteReport(w io.Writer, in ReportInput) (bool, error) {
 		if line <= 0 {
 			line = 1
 		}
-		fmt.Fprintf(w, "::error file=%s,line=%d,title=%s::%s\n", sanitizeAnnotation(file), line, title, sanitizeAnnotation(msg))
+		fmt.Fprintf(w, "::error file=%s,line=%d,title=%s::%s\n",
+			annotationProperty.Replace(file), line, annotationProperty.Replace(title), annotationData.Replace(msg))
 		nAnn++
 	}
 	for _, c := range cmps {
@@ -272,7 +273,7 @@ func WriteReport(w io.Writer, in ReportInput) (bool, error) {
 	if failed {
 		fmt.Fprintf(w, "### AllocWatch: %d regression(s)\n\n", len(findings))
 		for _, line := range findings {
-			fmt.Fprintf(w, "- `%s`\n", line)
+			fmt.Fprintf(w, "- %s\n", codeSpan(line))
 		}
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "Fix the extra allocations, the leaked goroutine, or the new static analysis finding, then push again.")
@@ -290,7 +291,7 @@ func WriteReport(w io.Writer, in ReportInput) (bool, error) {
 		fmt.Fprintln(w, "Not fully measured:")
 		fmt.Fprintln(w)
 		for _, n := range in.Notes {
-			fmt.Fprintf(w, "- `%s`: %s\n", n.Package, n.Reason)
+			fmt.Fprintf(w, "- %s: %s\n", codeSpan(n.Package), markdownText(n.Reason))
 		}
 	}
 	fmt.Fprintln(w, "::end-sandbox-summary::")
@@ -389,12 +390,6 @@ func trimField(s string, n int) string {
 		return s[:n]
 	}
 	return s[:n-3] + "..."
-}
-
-func sanitizeAnnotation(msg string) string {
-	msg = strings.ReplaceAll(msg, "\n", " ")
-	msg = strings.ReplaceAll(msg, "\r", " ")
-	return msg
 }
 
 // loadNotes reads the packages the runner could not measure, one per line:
