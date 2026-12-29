@@ -16,7 +16,9 @@ This is an early prototype for the WeMakeDevs Checkmate hackathon.
 6. Runs the package tests with a small injected `TestMain` that records leftover goroutines.
 7. Prints one line per regression, a base vs head table, annotations, and a short fix hint.
 
-Timing (`ns/op`) is ignored. Allocation counts are stable enough for a required check. Timing on a shared VM is not.
+Timing (`ns/op`) is shown in the report and is never a gate. Allocation counts are stable enough for a required check. Timing on a shared VM is not.
+
+Each run writes `report.json` and a single-file `report.html` under `ALLOCWATCH_OUT` (default `/var/tmp/allocwatch-report`). The JSON schema is in `allocwatch/SCHEMA.md`. Open the HTML file directly, or open the web app and drop the JSON on the report page.
 
 ## Add it to another repo
 
@@ -37,6 +39,8 @@ Then edit `.chainguard/ci.yaml` if you need to:
 - `ALLOCWATCH_ALLOCS_PCT` and `ALLOCWATCH_ALLOCS_MIN` set the allocs/op gate. Defaults are 10 percent and 1 alloc.
 - `ALLOCWATCH_BYTES_PCT` and `ALLOCWATCH_BYTES_MIN` set the B/op gate. Defaults are 10 percent and 64 bytes.
 - `ALLOCWATCH_GOROUTINE_SLACK` is how many extra leftover goroutines to ignore. Default is 0.
+- `ALLOCWATCH_OUT` is the directory for `report.json`, `report.html`, and any allocation profiles. Default is `/var/tmp/allocwatch-report`.
+- `ALLOCWATCH_REPO_URL` is an optional `https` repository URL. When it is set, the report can link `file:line` to that revision.
 - Packages are `bash`, `git`, and `go`.
 - Network is limited to `proxy.golang.org` and `sum.golang.org`. A vendored module can drop those hosts if you also set the module to build with `-mod=vendor`. The runner already does that when a `vendor/` directory is present.
 
@@ -48,8 +52,8 @@ Failing run, after a change that adds allocations and a leaked goroutine:
 
 ```
 demo/handler_test.go:21 BenchmarkEncode allocs/op 10 -> 16 (+60%)
-demo/handler_test.go:21 BenchmarkEncode B/op 1032 -> 1675 (+62%)
-demo/handler.go:25 allocwatch/demo leftover goroutines 0 -> 1
+demo/handler_test.go:21 BenchmarkEncode B/op 1032 -> 1679 (+63%)
+demo/handler.go:22 allocwatch/demo leftover goroutines 0 -> 1
 ```
 
 Passing run, after the handler is restored:
@@ -89,6 +93,54 @@ To run the same script locally:
 ```bash
 CHAINGUARD_BASE_REVISION=$(git rev-parse HEAD^) bash allocwatch/run.sh
 ```
+
+## Web report
+
+The static app lives in `web/`. It is a landing page and a report viewer. The viewer opens a schema 1 JSON file by drag and drop or the file picker. It ships with a sample from a real demo fail run.
+
+```bash
+cd web
+npm install
+npm run dev
+```
+
+Then open the local URL, or open `#/report` and load the sample.
+
+Landing page at desktop width:
+
+![AllocWatch landing page](docs/landing_1280.png)
+
+Report page for the demo fail:
+
+![AllocWatch report](docs/report_1280.png)
+
+The check itself does not need Node. It writes `report.html` with the JSON embedded. Report strings are rendered as text.
+
+## gofunc
+
+gofunc is optional. AllocWatch does not install it, and the check still passes or fails when `gofunc` is missing.
+
+When a benchmark regresses, the check tries to save allocation profiles for that benchmark on base and head:
+
+```bash
+gofunc inspect /var/tmp/allocwatch-report/profiles/head-BenchmarkEncode.alloc.pprof
+```
+
+The JSON report includes that command and the matching MCP call:
+
+```json
+{"tool":"inspect","arguments":{"path":"/var/tmp/allocwatch-report/profiles/head-BenchmarkEncode.alloc.pprof"}}
+```
+
+For a goroutine leak, the report also gives a trace command:
+
+```bash
+gofunc trace -dir ./demo -- go test . -count=1
+```
+
+The MCP form is the `run` tool with `mode` set to `trace`. Open a saved profile at [gofunc.xyz/lab/profiles](https://gofunc.xyz/lab/profiles) or a trace at [gofunc.xyz/lab/timeline](https://gofunc.xyz/lab/timeline). Those pages read a local file. They do not fetch the path from the report.
+
+If `gofunc` is on `PATH`, AllocWatch also stores a short `gofunc inspect` summary in the report. Profile capture can fail without changing the check verdict.
 
 ## Goroutine leak check
 
