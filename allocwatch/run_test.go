@@ -135,6 +135,13 @@ func TestRunWithRenamedModule(t *testing.T) {
 	runCheck(t, base, head).want(t, 1, []string{"example.com/app/v2 BenchmarkDo"})
 }
 
+// One sample is too few to fail on, so the second measurement has to settle it.
+func TestRunWithOneRound(t *testing.T) {
+	base := map[string]string{"go.mod": goMod, "work.go": lean, "work_test.go": benchDo}
+	runCheck(t, base, map[string]string{"work.go": heavy}, "ALLOCWATCH_COUNT=1").
+		want(t, 1, []string{"example.com/app BenchmarkDo"}, "measuring example.com/app BenchmarkDo again")
+}
+
 func TestRunWithFailingTest(t *testing.T) {
 	base := map[string]string{
 		"go.mod": goMod, "a/work.go": lean, "a/work_test.go": benchDo,

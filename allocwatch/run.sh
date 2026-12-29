@@ -202,7 +202,7 @@ use_module() {
   fi
 }
 
-# note records a package that could not be measured. kind is bench, leak, or
+# note records a package that could not be measured. kind is bench, again, leak, or
 # broken. A broken package worked on base, so the check cannot pass.
 note() {
   local import=$1 kind=$2 reason=$3
@@ -522,24 +522,22 @@ compare_flags=(
 # iterations on both sides. Setup work is spread over the iterations, so a side
 # that ran fewer of them looks like it allocates more.
 "$bin" noisy "${compare_flags[@]}" > "$work/noisy" || die "comparer failed to list noisy benchmarks"
-unchecked=0
+# At least three rounds of two samples, however low the count is.
+again=$((count > 3 ? count : 3))
 while IFS=$'\t' read -r import iterations name pattern <&3; do
   if [ "$SECONDS" -ge "$recheck_stop" ]; then
-    unchecked=$((unchecked + 1))
+    note "$import" again "no time left to confirm a rise in $name (raise ALLOCWATCH_BUDGET or lower ALLOCWATCH_BENCHTIME)"
     continue
   fi
   echo "AllocWatch: measuring $import $name again, $iterations iterations each time"
   i=${index_of[$import]}
   args=(-test.bench="$pattern" -test.count=2 -test.benchtime="${iterations}x")
-  for ((round = 1; round <= count; round++)); do
+  for ((round = 1; round <= again; round++)); do
     left=$((recheck_stop - SECONDS + 5))
     run_round "$root" "${pkgs[$i]}" "$import" "$work/bin/$i.head" "$left" "$head_again" "${args[@]}" || break
     run_round "$base_tree" "${pkgs[$i]}" "$import" "$work/bin/$i.base" "$left" "$base_again" "${args[@]}" || break
   done
 done 3< "$work/noisy"
-if [ "$unchecked" -gt 0 ]; then
-  echo "AllocWatch: no time left to measure $unchecked noisy benchmark(s) again"
-fi
 
 left_in_stage=${#leaks[@]}
 for row in ${leaks[@]+"${leaks[@]}"}; do

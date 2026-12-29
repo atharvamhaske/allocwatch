@@ -52,6 +52,7 @@ type BenchCompare struct {
 	Bytes   MetricChange
 	Ns      MetricChange
 	Status  string // compared, added, removed, missing-head
+	Samples int    // on the side with fewer
 }
 
 func (c BenchCompare) Failed() bool {
@@ -64,8 +65,11 @@ func (c BenchCompare) Noisy() bool {
 }
 
 const (
-	// Fewer samples than this never settle a rise on their own.
+	// A rise never fails on fewer samples than this. One sample is always steady.
 	minSamples = 3
+	// A rise that is not steady needs this many, which only the second
+	// measurement provides at the default count.
+	minNoisySamples = 6
 	// A rise is steady when the samples of each side stay within this share of it.
 	maxSteadySpread = 0.05
 	// Any other rise fails only when head is above base in this share of all
@@ -86,9 +90,10 @@ func compareMetric(metric string, baseSamples, headSamples []float64, pct, minAb
 	spread := math.Max(
 		slices.Max(baseSamples)-slices.Min(baseSamples),
 		slices.Max(headSamples)-slices.Min(headSamples))
-	steady := spread <= maxSteadySpread*ch.Delta
-	ch.Failed = steady || riseShare(baseSamples, headSamples) >= minRiseShare
-	ch.Unsettled = !steady || len(baseSamples) < minSamples || len(headSamples) < minSamples
+	samples := min(len(baseSamples), len(headSamples))
+	steady := samples >= minSamples && spread <= maxSteadySpread*ch.Delta
+	ch.Failed = steady || samples >= minNoisySamples && riseShare(baseSamples, headSamples) >= minRiseShare
+	ch.Unsettled = !steady
 	if ch.Unsettled {
 		ch.Spread = fmt.Sprintf("base %s to %s, head %s to %s",
 			formatNumber(slices.Min(baseSamples)), formatNumber(slices.Max(baseSamples)),
@@ -147,6 +152,7 @@ func CompareRuns(base, head []BenchRun, th Thresholds) []BenchCompare {
 				Package: h.Package,
 				Name:    h.Name,
 				Status:  "compared",
+				Samples: min(len(b.Samples), len(h.Samples)),
 				Allocs: compareMetric("allocs/op",
 					samplesAllocs(b.Samples),
 					samplesAllocs(h.Samples),

@@ -81,6 +81,8 @@ func TestReportSaysWhatWasNotMeasured(t *testing.T) {
 		HeadBench: []BenchRun{{Package: "example.com/demo/c", Name: "BenchmarkPool", Samples: allocRuns(0, 9, 3, 1, 7)[0].Samples}},
 	}
 	in.BaseBench = append(in.BaseBench, BenchRun{Package: "example.com/demo/c", Name: "BenchmarkPool", Samples: allocRuns(0, 8, 1, 2, 0)[0].Samples})
+	in.BaseBench = append(in.BaseBench, BenchRun{Package: "example.com/demo/d", Name: "BenchmarkOnce", Samples: []Sample{{Allocs: 1, Bytes: 16}}})
+	in.HeadBench = append(in.HeadBench, BenchRun{Package: "example.com/demo/d", Name: "BenchmarkOnce", Samples: []Sample{{Allocs: 2, Bytes: 96}}})
 	var buf bytes.Buffer
 	failed, err := WriteReport(&buf, in)
 	if err != nil || failed {
@@ -92,6 +94,7 @@ func TestReportSaysWhatWasNotMeasured(t *testing.T) {
 		"- `example.com/demo/a`: ran out of time after 30s",
 		"- `example.com/demo/b`: does not build on head, but builds on base",
 		"No head result for example.com/demo/c BenchmarkGone",
+		"Unconfirmed rise in example.com/demo/d BenchmarkOnce: too few samples to call it a regression (allocs/op 1 -> 2, B/op 16 -> 96).",
 		"Noisy benchmark example.com/demo/c BenchmarkPool: allocs/op varies too much between runs to call it a regression (base 0 to 8, head 0 to 9).",
 	} {
 		if !strings.Contains(out, want) {

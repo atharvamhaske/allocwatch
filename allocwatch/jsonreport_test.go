@@ -17,12 +17,12 @@ func TestBuildDocumentRegression(t *testing.T) {
 		BaseBench: []BenchRun{{
 			Package: "demo",
 			Name:    "BenchmarkEncode",
-			Samples: []Sample{{Allocs: 3, Bytes: 240, Ns: 1100}},
+			Samples: []Sample{{Allocs: 3, Bytes: 240, Ns: 1100}, {Allocs: 3, Bytes: 240, Ns: 1100}, {Allocs: 3, Bytes: 240, Ns: 1100}},
 		}},
 		HeadBench: []BenchRun{{
 			Package: "demo",
 			Name:    "BenchmarkEncode",
-			Samples: []Sample{{Allocs: 11, Bytes: 400, Ns: 1400}},
+			Samples: []Sample{{Allocs: 11, Bytes: 400, Ns: 1400}, {Allocs: 11, Bytes: 400, Ns: 1400}, {Allocs: 11, Bytes: 400, Ns: 1400}},
 		}},
 		Thresholds: DefaultThresholds(),
 	}

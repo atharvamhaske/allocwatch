@@ -366,6 +366,11 @@ func noisyNotes(cmps []BenchCompare) []string {
 		if !c.Noisy() {
 			continue
 		}
+		if c.Samples < minSamples {
+			notes = append(notes, fmt.Sprintf("Unconfirmed rise in %s %s: too few samples to call it a regression (allocs/op %s -> %s, B/op %s -> %s).",
+				c.Package, c.Name, formatNumber(c.Allocs.Base), formatNumber(c.Allocs.Head), formatNumber(c.Bytes.Base), formatNumber(c.Bytes.Head)))
+			continue
+		}
 		for _, ch := range []MetricChange{c.Allocs, c.Bytes} {
 			if ch.Unsettled {
 				notes = append(notes, fmt.Sprintf("Noisy benchmark %s %s: %s varies too much between runs to call it a regression (%s).",

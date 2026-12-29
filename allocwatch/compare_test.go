@@ -3,11 +3,8 @@ package main
 import "testing"
 
 func run(pkg, name string, allocs, bytes float64) BenchRun {
-	return BenchRun{
-		Package: pkg,
-		Name:    name,
-		Samples: []Sample{{Allocs: allocs, Bytes: bytes}},
-	}
+	s := Sample{Allocs: allocs, Bytes: bytes}
+	return BenchRun{Package: pkg, Name: name, Samples: []Sample{s, s, s}}
 }
 
 func TestCompareFailsWhenAllocsRisePastThreshold(t *testing.T) {
@@ -148,7 +145,9 @@ func TestCompareSeparatesNoiseFromRegressions(t *testing.T) {
 		{"setup", allocRuns(12, 9, 14, 11, 21), allocRuns(16, 10, 19, 13, 25), false, true},
 		{"steady rise", allocRuns(3, 3, 3, 3, 3), allocRuns(4, 4, 4, 4, 4), true, false},
 		{"one stray sample", allocRuns(3, 3, 3, 3, 9), allocRuns(5, 5, 5, 5, 5), false, true},
-		{"clear rise in spite of noise", allocRuns(10, 12, 11, 14, 12), allocRuns(30, 24, 41, 28, 33), true, false},
+		{"clear rise in spite of noise", allocRuns(10, 12, 11, 14, 12, 10), allocRuns(30, 24, 41, 28, 33, 30), true, false},
+		{"clear rise, not confirmed", allocRuns(10, 12, 11, 14, 12), allocRuns(30, 24, 41, 28, 33), false, true},
+		{"measured once", allocRuns(1), allocRuns(2), false, true},
 		{"one extra alloc on ten", allocRuns(10, 10, 10, 10, 10), allocRuns(11, 11, 11, 11, 11), false, false},
 		{"one extra alloc on nine", allocRuns(9, 9, 9, 9, 9), allocRuns(10, 10, 10, 10, 10), true, false},
 	}
