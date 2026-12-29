@@ -3,8 +3,10 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -144,7 +146,7 @@ func sanitizeFinding(f Finding) Finding {
 	f.Analyzer = clipText(stripControls(f.Analyzer), 64)
 	f.Rule = clipText(stripControls(f.Rule), 128)
 	f.Message = clipText(stripControls(f.Message), maxFindingText)
-	f.URL = safeFindingURL(f.URL)
+	f.URL = httpsURL(f.URL)
 	if f.Status != "new" && f.Status != "existing" {
 		f.Status = ""
 	}
@@ -179,15 +181,29 @@ func clipText(s string, n int) string {
 	return s[:n]
 }
 
-func safeFindingURL(s string) string {
+func httpsURL(s string) string {
 	s = strings.TrimSpace(s)
-	if s == "" || len(s) > 512 || !safeHTTPS.MatchString(s) {
-		return ""
-	}
-	if strings.Contains(s, "..") {
+	if len(s) > 512 || !safeHTTPS.MatchString(s) || strings.Contains(s, "..") {
 		return ""
 	}
 	return s
+}
+
+// findingHosts are the sites the analyzers point at.
+var findingHosts = []string{"go.dev", "pkg.go.dev", "staticcheck.dev"}
+
+// trustedURL returns a finding's URL when the page may link to it: the sites of
+// the analyzers, and the repository when that is on GitHub.
+func trustedURL(repoURL, s string) string {
+	u, err := url.Parse(httpsURL(s))
+	if err != nil || u.User != nil {
+		return ""
+	}
+	repo := strings.TrimRight(httpsURL(repoURL), "/") + "/"
+	if slices.Contains(findingHosts, u.Host) || u.Host == "github.com" && len(repo) > len("https://github.com/") && strings.HasPrefix(s, repo) {
+		return s
+	}
+	return ""
 }
 
 func moduleRel(root, module, file string) string {

@@ -28,7 +28,8 @@ var reportTemplate = template.Must(template.New("report").Funcs(template.FuncMap
 	"when":      formatWhen,
 	"words":     func(command string) []string { return strings.Split(command, " ") },
 	"goVersion": func(v string) string { return strings.TrimPrefix(v, "go") },
-	"https":     safeFindingURL,
+	"https":     trustedURL,
+	"plainURL":  httpsURL,
 	"regressed": func(rows []BenchJS) []BenchJS {
 		return keep(rows, func(r BenchJS) bool { return r.Verdict == "regressed" })
 	},

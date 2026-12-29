@@ -209,6 +209,21 @@ export function sourceHref(report: Report, file: string, line: number): string |
   return `${repoUrl.replace(/\/+$/, "")}/blob/${headSha}/${path}${line > 0 ? `#L${line}` : ""}`;
 }
 
+const findingHosts = ["go.dev", "pkg.go.dev", "staticcheck.dev"];
+
+/**
+ * The link for a finding, or null when the page should show the URL as text. A report can come from anyone, so
+ * only the sites of the analyzers and the report's own GitHub repository are linked.
+ */
+export function findingHref(report: Report, url: string): string | null {
+  if (!url.startsWith("https://") || !URL.canParse(url)) return null;
+  const { host, username, href } = new URL(url);
+  if (username) return null;
+  if (findingHosts.includes(host)) return href;
+  const repo = `${report.meta.repoUrl.replace(/\/+$/, "")}/`;
+  return /^https:\/\/github\.com\/[^/]+\/[^/]+\/$/.test(repo) && href.startsWith(repo) ? href : null;
+}
+
 /** One sentence for each thing that went wrong, or one that says nothing did. */
 export function headline(report: Report): string[] {
   if (report.verdict === "skipped") return ["Nothing to compare."];

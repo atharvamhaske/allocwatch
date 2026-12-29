@@ -150,7 +150,7 @@
   <article>
     <div class="head"><h3>{{.Analyzer}} {{.Rule}}</h3>{{if .File}}<code>{{place .File .Line}}</code>{{end}}</div>
     <p>{{.Message}}</p>
-    {{- if https .URL}}<p class="small"><a href="{{https .URL}}">{{https .URL}}</a></p>{{end}}
+    {{- if https $.Meta.RepoURL .URL}}<p class="small"><a href="{{https $.Meta.RepoURL .URL}}">{{.URL}}</a></p>{{else if plainURL .URL}}<p class="small">{{plainURL .URL}}</p>{{end}}
   </article>
   {{end}}
 </section>

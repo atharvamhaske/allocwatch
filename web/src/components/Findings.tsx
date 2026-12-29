@@ -1,5 +1,5 @@
 import { plural } from "../lib/format";
-import type { Finding, Report } from "../lib/report";
+import { findingHref, type Finding, type Report } from "../lib/report";
 import { focusRing, link } from "../lib/styles";
 import { cn } from "../lib/utils";
 import { Place } from "./Place";
@@ -94,7 +94,7 @@ function Groups({ report, findings }: { report: Report; findings: Finding[] }) {
                       <span className="text-faint">no file given</span>
                     )}
                   </span>
-                  <Rule finding={finding} />
+                  <Rule report={report} finding={finding} />
                 </div>
                 <p className="mt-1 whitespace-pre-line break-words leading-[1.6] text-muted">
                   {message(finding)}
@@ -109,13 +109,15 @@ function Groups({ report, findings }: { report: Report; findings: Finding[] }) {
   );
 }
 
-function Rule({ finding }: { finding: Finding }) {
-  const name = finding.rule || (finding.url ? "docs" : "");
-  if (!name) return null;
-  if (!finding.url) return <span className="min-w-0 break-words text-faint">{name}</span>;
+function Rule({ report, finding }: { report: Report; finding: Finding }) {
+  const href = findingHref(report, finding.url);
+  if (!href) {
+    const text = [finding.rule, finding.url].filter(Boolean).join(" ");
+    return text ? <span className="min-w-0 break-words text-faint">{text}</span> : null;
+  }
   return (
-    <a className={cn(link, "min-w-0 break-words text-faint underline")} href={finding.url}>
-      {name}
+    <a className={cn(link, "min-w-0 break-words text-faint underline")} href={href}>
+      {finding.rule || "docs"}
     </a>
   );
 }
