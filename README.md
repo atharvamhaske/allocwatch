@@ -1,78 +1,241 @@
 # AllocWatch
 
-AllocWatch is a Chainguard Check for Go repositories. On every pull request it runs the repo's benchmarks on the base commit and on the pull request, then fails if `allocs/op` or `B/op` rise past a threshold, or if tests leave extra goroutines behind.
+AllocWatch is a Chainguard Check for Go repositories. On every pull request it runs the repo's benchmarks on the base commit and on the pull request. It fails if `allocs/op` or `B/op` rise past a threshold, or if tests leave extra goroutines behind.
 
 The check is named `allocwatch`. On a pull request it shows up as `presubmit / ci / allocwatch`.
 
 This is an early prototype for the WeMakeDevs Checkmate hackathon.
 
+![A failed report: one benchmark went from 9 to 15 allocs/op](docs/report_1280.png)
+
 ## What it does
 
-1. Builds the stdlib comparer in `allocwatch/`.
+1. Builds the comparer in `allocwatch/`. It uses only the standard library.
 2. Looks for Go modules and `Benchmark` functions. If there are none, it prints `Skipped` and passes.
 3. Checks out `CHAINGUARD_BASE_REVISION` in a git worktree.
-4. Runs `go test -bench=. -benchmem -count=5` on base and head.
-5. Takes the median of each benchmark and compares allocation counts.
-6. Runs the package tests with a small injected `TestMain` that records leftover goroutines.
-7. Prints one line per regression, a base vs head table, annotations, and a short fix hint.
+4. Runs `go test -bench=. -benchmem -count=5` on base and head, and takes the median of each benchmark.
+5. Runs the package tests with a small injected `TestMain` that counts leftover goroutines.
+6. Profiles up to ten regressed benchmarks on both commits and lists the functions that allocate more.
+7. Prints one line per regression, a base and head table, annotations, and what to do next.
 
-Timing (`ns/op`) is shown in the report and is never a gate. Allocation counts are stable enough for a required check. Timing on a shared VM is not.
-
-Each run writes `report.json` and a single-file `report.html` under `ALLOCWATCH_OUT` (default `/var/tmp/allocwatch-report`). The JSON schema is in `allocwatch/SCHEMA.md`. Open the HTML file directly, or open the web app and drop the JSON on the report page.
+Timing (`ns/op`) is in the report and never decides the result. Allocation counts are stable enough for a required check. Timing on a shared VM is not.
 
 ## Add it to another repo
 
-Copy both of these into the target repository:
+Run this from a clone of AllocWatch:
 
 ```bash
-cp -r /path/to/allocwatch-repo/.chainguard /path/to/your-repo/
-cp -r /path/to/allocwatch-repo/allocwatch /path/to/your-repo/
+cp -r .chainguard allocwatch /path/to/your-repo/
 ```
 
-Chainguard Checks only allows config files under `.chainguard/`. The runner and comparer therefore live in `allocwatch/`, next to that folder. `chainctl checks validate .` refuses extra files under `.chainguard/`.
+If your repo already has a `.chainguard/ci.yaml`, add the `allocwatch` check to it by hand instead. Chainguard Checks refuses other files under `.chainguard/`, so the runner lives next to that folder.
 
-Then edit `.chainguard/ci.yaml` if you need to:
+Then check the config, and try it on your last commit:
 
-- Thresholds and bench settings are the `ALLOCWATCH_*` vars. You do not need to edit Go or shell code.
-- `ALLOCWATCH_COUNT` is the `-count` value. The comparer uses the median.
-- `ALLOCWATCH_BENCHTIME` is passed to `go test -benchtime`.
-- `ALLOCWATCH_ALLOCS_PCT` and `ALLOCWATCH_ALLOCS_MIN` set the allocs/op gate. Defaults are 10 percent and 1 alloc.
-- `ALLOCWATCH_BYTES_PCT` and `ALLOCWATCH_BYTES_MIN` set the B/op gate. Defaults are 10 percent and 64 bytes.
-- `ALLOCWATCH_GOROUTINE_SLACK` is how many extra leftover goroutines to ignore. Default is 0.
-- `ALLOCWATCH_OUT` is the directory for `report.json`, `report.html`, and any allocation profiles. Default is `/var/tmp/allocwatch-report`.
-- `ALLOCWATCH_REPO_URL` is an optional `https` repository URL. When it is set, the report can link `file:line` to that revision.
-- Packages are `bash`, `git`, and `go`.
-- Network is limited to `proxy.golang.org` and `sum.golang.org`. A vendored module can drop those hosts if you also set the module to build with `-mod=vendor`. The runner already does that when a `vendor/` directory is present.
+```bash
+chainctl checks validate .
+CHAINGUARD_BASE_REVISION=$(git rev-parse HEAD^) bash allocwatch/run.sh
+```
 
-The check needs benchmarks in the repository. A package with tests but no benchmarks is not enough to leave the skip path, because the allocation gate has nothing to compare.
+The defaults need no edits. These are the variables in `.chainguard/ci.yaml` if you want to change something:
+
+| Variable | Default | What it sets |
+| --- | --- | --- |
+| `ALLOCWATCH_COUNT` | `5` | Runs of each benchmark. The median is compared. |
+| `ALLOCWATCH_BENCHTIME` | `200ms` | `go test -benchtime`. |
+| `ALLOCWATCH_ALLOCS_PCT`, `ALLOCWATCH_ALLOCS_MIN` | `10`, `1` | `allocs/op` gate. A rise fails when it is over the percentage and at least the minimum. |
+| `ALLOCWATCH_BYTES_PCT`, `ALLOCWATCH_BYTES_MIN` | `10`, `64` | `B/op` gate, with the same rule. |
+| `ALLOCWATCH_GOROUTINE_SLACK` | `0` | Extra leftover goroutines to allow. |
+| `ALLOCWATCH_OUT` | `/var/tmp/allocwatch-report` | Where the report files go. |
+| `ALLOCWATCH_REPO_URL` | unset | An `https` repository URL, so the report can link to lines. |
+
+The check may only reach `proxy.golang.org` and `sum.golang.org`. A module with a `vendor/` directory builds from it, so a fully vendored repo can drop both.
 
 ## Sample output
 
-Failing run, after a change that adds allocations and a leaked goroutine:
+After a change that adds allocations and leaks a goroutine:
 
 ```
-demo/handler_test.go:21 BenchmarkEncode allocs/op 10 -> 16 (+60%)
-demo/handler_test.go:21 BenchmarkEncode B/op 1032 -> 1679 (+63%)
+demo/handler_test.go:21 BenchmarkEncode allocs/op 9 -> 15 (+67%)
+demo/handler_test.go:21 BenchmarkEncode B/op 1008 -> 1691 (+68%)
 demo/handler.go:22 allocwatch/demo leftover goroutines 0 -> 1
+
+New allocations per op in BenchmarkEncode:
+  +3  allocwatch/demo.Encode
+  +1  runtime.mallocgc
+  +1  encoding/json.Marshal
+  +1  fmt.Sprintf
 ```
 
-Passing run, after the handler is restored:
+After the handler is restored:
 
 ```
 No allocation or goroutine regression.
 ```
 
-If the repository has no Go benchmarks:
+## Read the report
 
+Each run writes `report.json` and `report.html`. The HTML file has no scripts and opens without a network. [allocwatch/SCHEMA.md](allocwatch/SCHEMA.md) describes the JSON.
+
+Chainguard Checks does not keep files from a run, so on a pull request the log has everything you need to follow up. To keep the reports themselves, run the server below.
+
+The web app in `web/` opens a `report.json` you drop on it. It reads the file in the browser and needs no server. You can host `web/dist` anywhere that serves files, including under a sub path.
+
+```bash
+cd web
+npm install
+npm run dev
 ```
-Skipped
+
+## Keep the history
+
+The Go server in `server/` stores reports in SQLite, draws each benchmark over time, and serves the web app.
+
+```bash
+docker compose up --build -d
+docker compose run --rm server repo add your-name/your-repo
 ```
 
-## Demo pull request
+The second command prints the upload token once. The server keeps only its hash. Open http://127.0.0.1:8080/#/history.
 
-The `demo/` module is a small HTTP handler with `BenchmarkEncode` and `TestEncode`. `main` keeps the passing handler.
+To send a report from your machine:
 
-To plant the failing change, replace `demo/handler.go` with a version that copies the JSON, uses `fmt.Sprintf`, and starts a goroutine that never returns:
+```bash
+export ALLOCWATCH_SERVER_URL=http://127.0.0.1:8080
+export ALLOCWATCH_TOKEN=awt_...
+CHAINGUARD_BASE_REVISION=$(git rev-parse HEAD^) bash allocwatch/run.sh
+```
+
+If either variable is missing, the check does not upload and says nothing about it. A failed upload is a warning in the log and never changes the result.
+
+![Allocations of one benchmark over eight runs](docs/history_1280.png)
+
+### Upload from Chainguard Checks
+
+The default config allows no host except the two Go ones, so uploads stay off until you do all of this:
+
+1. Serve AllocWatch over HTTPS on port 443, behind a proxy that ends TLS. The server itself speaks plain HTTP.
+2. Set `ALLOCWATCH_SERVER_URL` in `.chainguard/ci.yaml`.
+3. Add your server's host to `network.egress` in the same file.
+4. Give the check the token as a [stored secret](https://www.chainguard.dev/docs/chainguard/checks/stored-secrets).
+
+Do not write the token in `ci.yaml`. With a stored secret it stays in your cloud's secret manager, and Checks adds it to the request outside the VM. `ALLOCWATCH_STORED_SECRET: "1"` tells AllocWatch to upload without a token of its own.
+
+Put this in `.chainguard/ci/identities.yaml` and merge it first. The example uses Google Secret Manager. AWS and Azure work too.
+
+```yaml
+version: 1
+secrets:
+  allocwatch-upload:
+    gsm:
+      provider: projects/123456789012/locations/global/workloadIdentityPools/checks/providers/checks
+      audience: https://iam.googleapis.com/projects/123456789012/locations/global/workloadIdentityPools/checks/providers/checks
+      secret: projects/example-project/secrets/allocwatch-upload/versions/latest
+    inject:
+      http:
+        host: allocwatch.example.com
+        path: /api/v1/reports
+identities:
+  allocwatch-upload:
+    description: Send AllocWatch reports to the history server.
+    checks:
+      - ci.checks.allocwatch
+    audiences:
+      - https://iam.googleapis.com/projects/123456789012/locations/global/workloadIdentityPools/checks/providers/checks
+    secrets: [allocwatch-upload]
+    approval: required
+    allow:
+      - run: presubmit
+        target_ref: refs/heads/main
+```
+
+Then change these parts of `.chainguard/ci.yaml`:
+
+```yaml
+environment:
+  vars:
+    ALLOCWATCH_SERVER_URL: https://allocwatch.example.com
+    ALLOCWATCH_STORED_SECRET: "1"
+checks:
+  allocwatch:
+    identity: allocwatch-upload
+    network:
+      egress:
+        - proxy.golang.org
+        - sum.golang.org
+        - allocwatch.example.com
+      policy: deny
+```
+
+`approval: required` holds the check until someone approves the commit. Without it, any pull request can use the secret to send reports, including one from a fork.
+
+### API
+
+| Request | Answer |
+| --- | --- |
+| `POST /api/v1/reports` | Stores a report for the repo that owns the token. `201` for a new run, `200` if it already has it. |
+| `GET /api/v1/repos` | Every repo, with its run count and last run. |
+| `GET /api/v1/repos/{owner}/{name}/runs?limit=&before=` | Runs, newest first. Pass `next` as `before` to get older ones. |
+| `GET /api/v1/repos/{owner}/{name}/runs/{id}` | One run with its full report. |
+| `GET /api/v1/repos/{owner}/{name}/benchmarks` | Every benchmark the server has seen, with its latest values. |
+| `GET /api/v1/repos/{owner}/{name}/history?package=&benchmark=&limit=` | `allocs/op` and `B/op` of one benchmark for each run, oldest first. |
+| `GET /healthz` | `200` when the database answers. |
+
+An upload needs `Authorization: Bearer <token>` and `Content-Type: application/json`. Errors are `401` for the token, `413` over 2 MiB, `415` for another content type, and `422` when the report does not match schema 1.
+
+### Run it without Docker
+
+The server needs Go 1.26 or newer. Flags go before the repo name.
+
+```bash
+(cd web && npm install && npm run build)
+cd server
+go run . repo add your-name/your-repo
+go run . serve -static ../web/dist
+```
+
+`serve` takes `-addr`, `-db`, and `-static`, or `ALLOCWATCH_ADDR`, `ALLOCWATCH_DB`, and `ALLOCWATCH_STATIC`. For work on the web app, `npm run dev` sends `/api` to `127.0.0.1:8080`.
+
+`server repo rotate owner/name` replaces a token, and the old one stops working at once. To back up, stop the server and copy the `data` volume.
+
+Storage sits behind the `Store` interface in `server/internal/store`. A Postgres version needs that interface and its own migrations.
+
+### Before you put it on the internet
+
+- **Reading has no login.** Anyone who can reach the server can read every report, including package and function names. It listens on `127.0.0.1` by default. Put it behind your own login or a private network.
+- **A token can only add reports, and only for its own repo.** It cannot read or delete.
+- **`ALLOCWATCH_TOKEN` is readable by the code under test.** The script removes it from the environment before it runs your benchmarks, but a pull request can change the script. Use a stored secret on Checks, and use the variable only for code you trust.
+- **There is no rate limit and no cleanup.** Someone with a token can fill the disk. Rotate the token if that happens.
+
+## gofunc
+
+[gofunc](https://gofunc.xyz) is optional. AllocWatch does not install it, and the result is the same without it.
+
+For a regressed benchmark, the report has the command that opens its profile and the matching MCP call for a coding agent:
+
+```bash
+gofunc inspect /var/tmp/allocwatch-report/profiles/demo-BenchmarkEncode.head.alloc.pprof
+```
+
+For a goroutine leak, it has the trace command:
+
+```bash
+gofunc trace -dir ./demo -- go test .
+```
+
+These use files on the machine that ran the check. For a run on Checks, copy the `go test` command from the log and profile the benchmark on your own machine.
+
+## Goroutine leak check
+
+The check does not use `go.uber.org/goleak`. That library needs a dependency and a `TestMain` in every package, so it cannot run in a repo it has never seen.
+
+AllocWatch injects a `TestMain` through `go test -overlay` instead. It counts goroutines before and after the tests, after a short wait and a GC. Head fails when it leaves more behind than base.
+
+The cost is that it skips any package with its own `TestMain`. The log names each one it skipped.
+
+## Try the failure
+
+`demo/` is a small HTTP handler with one benchmark and one test. To plant a regression, change `Encode` in `demo/handler.go` to this and commit it:
 
 ```go
 raw, _ := json.Marshal(p)
@@ -86,86 +249,24 @@ go func() {
 }()
 ```
 
-`TestEncode` still passes. AllocWatch fails on the allocation rise and the leftover goroutine. Restore the original `Encode` function and the next run passes.
-
-To run the same script locally:
-
-```bash
-CHAINGUARD_BASE_REVISION=$(git rev-parse HEAD^) bash allocwatch/run.sh
-```
-
-## Web report
-
-The static app lives in `web/`. It is a landing page and a report viewer. The viewer opens a schema 1 JSON file by drag and drop or the file picker. It ships with a sample from a real demo fail run.
-
-```bash
-cd web
-npm install
-npm run dev
-```
-
-Then open the local URL, or open `#/report` and load the sample.
-
-Landing page at desktop width:
-
-![AllocWatch landing page](docs/landing_1280.png)
-
-Report page for the demo fail:
-
-![AllocWatch report](docs/report_1280.png)
-
-The check itself does not need Node. It writes `report.html` with the JSON embedded. Report strings are rendered as text.
-
-## gofunc
-
-gofunc is optional. AllocWatch does not install it, and the check still passes or fails when `gofunc` is missing.
-
-When a benchmark regresses, the check tries to save allocation profiles for that benchmark on base and head:
-
-```bash
-gofunc inspect /var/tmp/allocwatch-report/profiles/head-BenchmarkEncode.alloc.pprof
-```
-
-The JSON report includes that command and the matching MCP call:
-
-```json
-{"tool":"inspect","arguments":{"path":"/var/tmp/allocwatch-report/profiles/head-BenchmarkEncode.alloc.pprof"}}
-```
-
-For a goroutine leak, the report also gives a trace command:
-
-```bash
-gofunc trace -dir ./demo -- go test . -count=1
-```
-
-The MCP form is the `run` tool with `mode` set to `trace`. Open a saved profile at [gofunc.xyz/lab/profiles](https://gofunc.xyz/lab/profiles) or a trace at [gofunc.xyz/lab/timeline](https://gofunc.xyz/lab/timeline). Those pages read a local file. They do not fetch the path from the report.
-
-If `gofunc` is on `PATH`, AllocWatch also stores a short `gofunc inspect` summary in the report. Profile capture can fail without changing the check verdict.
-
-## Goroutine leak check
-
-The check does not use `go.uber.org/goleak`. That library needs a dependency and a `TestMain` in every package, so it cannot run with zero config in an unseen repo.
-
-Instead AllocWatch injects a `TestMain` through `go test -overlay`. The probe records `runtime.NumGoroutine` before and after the tests, after a short settle and GC. Head fails when it leaves more goroutines than base.
-
-Tradeoff: this needs no repo changes, but it skips any package that already has its own `TestMain`. A leak that only shows up under that custom `TestMain` will be missed. The log says when a package was skipped.
+The test still passes. AllocWatch fails on the allocations and on the goroutine.
 
 ## Limitations
 
-- Repositories without benchmarks are skipped.
-- A benchmark that exists only on head is reported as added and does not fail the check. A removed benchmark is reported and does not fail.
-- Packages are matched by directory. A moved package looks like a removal plus an addition.
-- The allocation line points at the `Benchmark` function, not at the helper that allocated.
-- CGO packages may need a compiler package that this check does not install.
+- Repositories without benchmarks are skipped, even when they have tests.
+- A benchmark on only one side is reported and does not fail the check.
+- Packages are matched by directory. A moved package looks like a removal and an addition.
+- History mixes runs from pull requests and from `main`, because the report has no branch.
+- CGO packages may need a compiler that this check does not install.
 - Private modules are outside the network allowlist.
-- `GOTOOLCHAIN=local` is set, so a `go.mod` that needs a newer toolchain than the VM `go` package will fail.
-- The leak probe does not run in packages that already define `TestMain`.
-- Timing regressions are out of scope.
+- `GOTOOLCHAIN=local` is set, so a `go.mod` that needs a newer Go than the VM has will fail.
 
 ## Tests
 
 ```bash
-cd allocwatch && go test ./...
+(cd allocwatch && go test ./...)
+(cd server && go test ./...)
+(cd web && npm run lint && npm run build)
 chainctl checks validate .
 ```
 

@@ -25,6 +25,8 @@ checks:
     timeout: 30m
     script: bash allocwatch/run.sh
     network:
+      # Reports stay in this VM. To keep history, set ALLOCWATCH_SERVER_URL and add
+      # your server's host here. The README covers the token.
       egress:
         - proxy.golang.org
         - sum.golang.org
