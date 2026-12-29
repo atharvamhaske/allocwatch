@@ -8,10 +8,14 @@ die() {
   exit 2
 }
 
-# Everything below runs code from the pull request. Keep the upload token out of
-# the environment those commands inherit.
+# Everything below runs code from the pull request. unset keeps the token out of
+# the environment those commands inherit, but they can still read the one this
+# script started with. That is fine for your own code and not for a pull request.
 upload_token=${ALLOCWATCH_TOKEN:-}
 unset ALLOCWATCH_TOKEN
+if [ -n "$upload_token" ] && [ -n "${CG_CPUS:-}${CG_DEADLINE:-}" ]; then
+  die "ALLOCWATCH_TOKEN is not allowed inside Chainguard Checks, because the code under test can read it. Remove it, use a stored secret with approval: required, and set ALLOCWATCH_STORED_SECRET to 1. The README has the steps."
+fi
 server_url=${ALLOCWATCH_SERVER_URL:-}
 stored_secret=${ALLOCWATCH_STORED_SECRET:-0}
 

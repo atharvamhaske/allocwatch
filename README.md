@@ -147,7 +147,7 @@ The default config allows only the three Go hosts, so uploads stay off until you
 1. Serve AllocWatch over HTTPS on port 443, behind a proxy that ends TLS. The server itself speaks plain HTTP.
 2. Set `ALLOCWATCH_SERVER_URL` in `.chainguard/ci/allocwatch.yaml`.
 3. Add your server's host to `network.egress` in the same file.
-4. Give the check the token as a [stored secret](https://www.chainguard.dev/docs/chainguard/checks/stored-secrets).
+4. Give the check the token as a [stored secret](https://www.chainguard.dev/docs/chainguard/checks/stored-secrets) with `approval: required`. The check refuses to run with `ALLOCWATCH_TOKEN` set.
 
 Do not write the token in the check file. With a stored secret it stays in your cloud's secret manager, and Checks adds it to the request outside the VM. `ALLOCWATCH_STORED_SECRET: "1"` tells AllocWatch to upload without a token of its own.
 
@@ -198,7 +198,7 @@ checks:
       policy: deny
 ```
 
-`approval: required` holds the check until someone approves the commit. Without it, any pull request can use the secret to send reports, including one from a fork.
+`approval: required` holds the check until someone approves the commit. Keep it. Without it, any pull request can use the secret to send reports, including one from a fork.
 
 ### API
 
@@ -235,7 +235,7 @@ Storage sits behind the `Store` interface in `server/internal/store`. A Postgres
 
 - **Reading has no login.** Anyone who can reach the server can read every report, including package and function names. It listens on `127.0.0.1` by default. Put it behind your own login or a private network.
 - **A token can only add reports, and only for its own repo.** It cannot read or delete.
-- **`ALLOCWATCH_TOKEN` is readable by the code under test.** The script removes it from the environment before it runs your benchmarks, but a pull request can change the script. Use a stored secret on Checks, and use the variable only for code you trust.
+- **`ALLOCWATCH_TOKEN` is readable by the code under test.** The script removes the variable before it runs your benchmarks, but a test can still read the environment the script started with. Use it only on your own machine, with code you trust. Inside Chainguard Checks the run stops with exit 2 if the variable is set. A stored secret with `approval: required` is the only way to upload from there.
 - **There is no rate limit and no cleanup.** Someone with a token can fill the disk. Rotate the token if that happens.
 
 ## gofunc
