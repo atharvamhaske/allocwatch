@@ -197,3 +197,11 @@ func TestSecondMeasurementReplacesTheFirst(t *testing.T) {
 		t.Fatalf("the second measurement clears it: %+v", got)
 	}
 }
+
+func TestUnsettledPutsAllocsFirst(t *testing.T) {
+	up := MetricChange{Unsettled: true}
+	got := unsettled([]BenchCompare{{Name: "steady"}, {Name: "bytes", Bytes: up}, {Name: "allocs", Allocs: up}, {Name: "both", Allocs: up, Bytes: up}})
+	if len(got) != 3 || got[0].Name != "allocs" || got[1].Name != "both" || got[2].Name != "bytes" {
+		t.Fatalf("got %+v", got)
+	}
+}

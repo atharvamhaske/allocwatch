@@ -250,6 +250,9 @@ run_round() {
   [ "$seconds" -ge 1 ] || seconds=1
   (
     cd "$(in_tree "$tree" "$pkg")" || exit 1
+    # Without crash, the stack of a busy goroutine is missing from the dump.
+    ulimit -c 0
+    export GOTRACEBACK=crash
     "$bin" limit "$seconds" "$test_bin" -test.run='^$' -test.benchmem -test.cpu="$procs" "$@"
   ) > "$work/round.out" 2> "$work/round.err" < /dev/null || rc=$?
   # Name the package after its directory on head, so a renamed module still
@@ -264,23 +267,57 @@ run_round() {
   return 1
 }
 
+# stopped_in names the top level benchmark that the last round was in when it ran
+# out of time. go prints a name only after the first iteration, so this reads the
+# stacks: the goroutine that runs a benchmark has runN and the benchmark in it.
+stopped_in() {
+  awk -v RS= '/testing\.\(\*B\)\.runN/ {
+    n = split($0, line, "\n")
+    for (i = 1; i <= n; i++)
+      if (line[i] !~ /^created by/ && match(line[i], /\.Benchmark[^.(]*[.(]/)) {
+        print substr(line[i], RSTART + 1, RLENGTH - 2)
+        exit
+      }
+  }' "$work/round.err"
+}
+
+# benchmarks_after matches the top level benchmarks that come after the first of
+# the names given. It is empty when there are none.
+benchmarks_after() {
+  local test_bin=$1 dir=$2 list name cut="" out=""
+  shift 2
+  list=$(cd "$dir" && "$bin" limit 10 "$test_bin" -test.list '^Benchmark' 2>/dev/null < /dev/null) || return 0
+  while IFS= read -r name; do
+    [[ "$name" == Benchmark* ]] || continue
+    if [ -n "$cut" ]; then
+      out+="|$name"
+    elif [[ " $* " == *" $name "* ]]; then
+      cut=$name
+    fi
+  done <<<"$list"
+  [ -z "$out" ] || echo "^(${out#|})\$"
+}
+
 # run_pair runs one round on head and one on base. It returns 1 when the
-# package should not get another round, and 124 when its first round ran out of
-# time.
+# package should not get another round. When round 1 runs out of time, the
+# benchmarks it did not reach get one more try of the same length, so a slow or
+# hanging benchmark does not hide the ones after it.
 run_pair() {
-  local i=$1 round=$2 seconds=$3
-  local import=${imports[$i]} pkg=${pkgs[$i]} hrc=0 brc=0 start=$SECONDS
-  local args=(-test.bench=. -test.count=1 -test.benchtime="${time_of[$i]}")
+  local i=$1 round=$2 seconds=$3 pattern=${4:-.}
+  local import=${imports[$i]} pkg=${pkgs[$i]} hrc=0 brc=0 start=$SECONDS cuts=() rest
+  local args=(-test.bench="$pattern" -test.count=1 -test.benchtime="$benchtime")
   run_round "$root" "$pkg" "$import" "$work/bin/$i.head" $((seconds / 2)) "$head_bench" "${args[@]}" || hrc=$?
-  if [ "$hrc" -eq 0 ] && [ "$round" -eq 1 ] && ! grep -aq 'allocs/op' "$work/round.out"; then
+  if [ "$hrc" -eq 0 ] && [ "$round" -eq 1 ] && [ "$pattern" = . ] && ! grep -aq 'allocs/op' "$work/round.out"; then
     note "$import" bench "ran and gave no results (are its benchmarks all skipped?)"
     return 1
   fi
+  [ "$hrc" -ne 124 ] || cuts+=("$(stopped_in)")
   if [ "${has_base[$i]}" = 0 ]; then
     [ "$hrc" -eq 0 ] || note "$import" bench "is new, and its benchmarks did not finish"
     return 1
   fi
   run_round "$base_tree" "$pkg" "$import" "$work/bin/$i.base" $((seconds - (SECONDS - start))) "$base_bench" "${args[@]}" || brc=$?
+  [ "$brc" -ne 124 ] || cuts+=("$(stopped_in)")
   cost[$i]=$((SECONDS - start + 1))
   [ "$hrc" -ne 0 ] || [ "$brc" -ne 0 ] || return 0
   if [ "$round" -gt 1 ]; then
@@ -293,7 +330,10 @@ run_pair() {
   elif [ "$brc" -eq 1 ]; then
     note "$import" bench "a benchmark fails on base, so only the others are compared"
   else
-    return 124
+    note "$import" bench "ran out of time after ${seconds}s in ${cuts[0]:-a benchmark}, so only benchmarks that finished on both sides are compared (raise ALLOCWATCH_BUDGET or lower ALLOCWATCH_BENCHTIME)"
+    [ "$pattern" = . ] || return 1
+    rest=$(benchmarks_after "$work/bin/$i.head" "$(in_tree "$root" "$pkg")" "${cuts[@]}")
+    [ -z "$rest" ] || run_pair "$i" "$round" "$seconds" "$rest" || true
   fi
   return 1
 }
@@ -443,13 +483,11 @@ broken=0
 unbuilt=0
 measured=0
 has_base=()
-time_of=()
 cost=()
 queue=()
 for i in "${!pkgs[@]}"; do
   pkg=${pkgs[$i]} mod=${mods[$i]} import=${imports[$i]}
   has_base[$i]=${base_bench_pkg[$pkg]:-0}
-  time_of[$i]=$benchtime
   cost[$i]=0
   echo "AllocWatch: building $import"
   build_test "$root" "$mod" "$pkg" "${vendor_of[$mod]:-0}" "$work/bin/$i.head"
@@ -481,7 +519,6 @@ fi
 # Every package gets a first round before any gets a second. When time runs out,
 # all of them have some samples instead of a few having all of them.
 rounds_done=$count
-short_benchtime=10ms
 for ((round = 1; round <= count && ${#queue[@]} > 0; round++)); do
   echo "AllocWatch: benchmark round $round of $count"
   next=()
@@ -489,8 +526,8 @@ for ((round = 1; round <= count && ${#queue[@]} > 0; round++)); do
   for i in "${queue[@]}"; do
     left=$((bench_stop - SECONDS))
     if [ "$round" -eq 1 ]; then
-      # The last package leaves half of the time for a second try.
-      seconds=$((left / (left_in_round > 1 ? left_in_round : 2)))
+      # One share more than there are packages, for a second try.
+      seconds=$((left / (left_in_round + 1)))
       [ "$seconds" -ge 10 ] || seconds=10
     else
       if [ "$left" -lt "${cost[$i]}" ]; then
@@ -499,21 +536,10 @@ for ((round = 1; round <= count && ${#queue[@]} > 0; round++)); do
       fi
       seconds=$((left > 2 * cost[i] ? left : 2 * cost[i]))
     fi
-    rc=0
-    run_pair "$i" "$round" "$seconds" || rc=$?
-    if [ "$rc" -eq 124 ]; then
-      # The benchmarks at the end would be cut in every round. With less time
-      # for each, all of them get measured.
-      note "${imports[$i]}" bench "round 1 did not finish in ${seconds}s, so each benchmark runs for $short_benchtime and not $benchtime"
-      time_of[$i]=$short_benchtime
-      seconds=$(((bench_stop - SECONDS) / left_in_round))
-      [ "$seconds" -ge 10 ] || seconds=10
-      rc=0
-      run_pair "$i" "$round" "$seconds" || rc=$?
-      [ "$rc" -ne 124 ] || note "${imports[$i]}" bench "ran out of time, so only benchmarks that finished on both sides are compared (raise ALLOCWATCH_BUDGET)"
-    fi
     left_in_round=$((left_in_round - 1))
-    [ "$rc" -ne 0 ] || next+=("$i")
+    if run_pair "$i" "$round" "$seconds"; then
+      next+=("$i")
+    fi
   done
   queue=(${next[@]+"${next[@]}"})
 done
@@ -540,9 +566,10 @@ compare_flags=(
 "$bin" noisy "${compare_flags[@]}" > "$work/noisy" || die "comparer failed to list noisy benchmarks"
 # At least three rounds of two samples, however low the count is.
 again=$((count > 3 ? count : 3))
+declare -A unconfirmed=()
 while IFS=$'\t' read -r import iterations name pattern <&3; do
   if [ "$SECONDS" -ge "$recheck_stop" ]; then
-    note "$import" again "no time left to confirm a rise in $name (raise ALLOCWATCH_BUDGET or lower ALLOCWATCH_BENCHTIME)"
+    unconfirmed[$import]=$((${unconfirmed[$import]:-0} + 1))
     continue
   fi
   echo "AllocWatch: measuring $import $name again, $iterations iterations each time"
@@ -554,6 +581,9 @@ while IFS=$'\t' read -r import iterations name pattern <&3; do
     run_round "$base_tree" "${pkgs[$i]}" "$import" "$work/bin/$i.base" "$left" "$base_again" "${args[@]}" || break
   done
 done 3< "$work/noisy"
+for import in "${!unconfirmed[@]}"; do
+  note "$import" again "no time left to measure ${unconfirmed[$import]} benchmark(s) a second time, so a rise there is not confirmed (raise ALLOCWATCH_BUDGET or lower ALLOCWATCH_BENCHTIME)"
+done
 
 left_in_stage=${#leaks[@]}
 for row in ${leaks[@]+"${leaks[@]}"}; do

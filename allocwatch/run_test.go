@@ -212,15 +212,23 @@ func TestRunWithHangingBenchmark(t *testing.T) {
 		want(t, 1, []string{"example.com/app/a BenchmarkDo"}, "example.com/app/b: ran out of time", "raise ALLOCWATCH_BUDGET")
 }
 
-// The regression is in the last benchmark, after more of them than fit in the
-// budget at one second each.
-func TestRunWithTooManyBenchmarks(t *testing.T) {
-	base := map[string]string{
-		"go.mod": goMod, "work.go": lean, "work_test.go": benchDo,
-		"a_test.go": testOf("func BenchmarkA(b *testing.B) {\n\tfor i := range [30]int{} {\n\t\tb.Run(strconv.Itoa(i), func(b *testing.B) {\n\t\t\tfor i := 0; i < b.N; i++ {\n\t\t\t}\n\t\t})\n\t}\n}", "strconv"),
+// The regression is in the file after the one with the slow benchmarks, and a
+// round of those does not fit in the budget.
+func TestRunWithSlowBenchmarkFirst(t *testing.T) {
+	for name, hang := range map[string]string{
+		"sleeping": "time.Sleep(time.Hour)",
+		"busy":     "for start := time.Now(); time.Since(start) < time.Hour; {\n\t}",
+		"nested":   "b.Run(\"x\", func(b *testing.B) { time.Sleep(time.Hour) })",
+	} {
+		t.Run(name, func(t *testing.T) {
+			base := map[string]string{
+				"go.mod": goMod, "work.go": lean, "work_test.go": benchDo,
+				"a_test.go": testOf("func BenchmarkA(b *testing.B) {\n\t"+hang+"\n}", "time"),
+			}
+			runCheck(t, base, map[string]string{"work.go": heavy}, "ALLOCWATCH_BUDGET=60s").
+				want(t, 1, []string{"example.com/app BenchmarkDo"}, "s in BenchmarkA, so only benchmarks that finished")
+		})
 	}
-	runCheck(t, base, map[string]string{"work.go": heavy}, "ALLOCWATCH_BUDGET=40s", "ALLOCWATCH_BENCHTIME=1s").
-		want(t, 1, []string{"example.com/app BenchmarkDo"}, "example.com/app: round 1 did not finish")
 }
 
 func TestRunWithBenchmarkThatPrints(t *testing.T) {
@@ -262,7 +270,7 @@ func TestRunWithoutCCompiler(t *testing.T) {
 
 func TestLimitStopsTheWholeProcessGroup(t *testing.T) {
 	mark := filepath.Join(t.TempDir(), "mark")
-	code, err := cmdLimit([]string{"1", "bash", "-c", "(sleep 2; touch " + mark + ") & sleep 60"})
+	code, err := cmdLimit([]string{"1", "bash", "-c", "(sleep 4; touch " + mark + ") & sleep 60"})
 	if code != limitExit || err != nil {
 		t.Fatalf("exit %d, %v", code, err)
 	}
@@ -274,7 +282,7 @@ func TestLimitStopsTheWholeProcessGroup(t *testing.T) {
 			t.Errorf("%q: exit %d, %v", c.script, code, err)
 		}
 	}
-	if out, _ := exec.Command("bash", "-c", "sleep 1.5; test -e "+mark+" && echo alive").Output(); len(out) > 0 {
+	if out, _ := exec.Command("bash", "-c", "sleep 3; test -e "+mark+" && echo alive").Output(); len(out) > 0 {
 		t.Error("a child process outlived the limit")
 	}
 }

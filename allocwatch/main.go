@@ -197,12 +197,24 @@ func cmdNoisy(args []string) error {
 	if err != nil {
 		return err
 	}
-	for _, c := range in.compare() {
-		if c.Allocs.Unsettled || c.Bytes.Unsettled {
-			fmt.Printf("%s\t%d\t%s\t%s\n", c.Package, sharedIterations(in, c), c.Name, benchPattern(c.Name))
-		}
+	for _, c := range unsettled(in.compare()) {
+		fmt.Printf("%s\t%d\t%s\t%s\n", c.Package, sharedIterations(in, c), c.Name, benchPattern(c.Name))
 	}
 	return nil
+}
+
+// unsettled puts rises in allocs/op first, because there may not be time for all
+// of them and B/op is the one that moves on its own.
+func unsettled(cmps []BenchCompare) []BenchCompare {
+	var allocs, bytes []BenchCompare
+	for _, c := range cmps {
+		if c.Allocs.Unsettled {
+			allocs = append(allocs, c)
+		} else if c.Bytes.Unsettled {
+			bytes = append(bytes, c)
+		}
+	}
+	return append(allocs, bytes...)
 }
 
 // sharedIterations is the lowest b.N either side used, so a second measurement
@@ -224,7 +236,8 @@ func sharedIterations(in ReportInput, c BenchCompare) int {
 
 // cmdLimit runs a command and kills it with all its children after a number of
 // seconds. go test -timeout does not apply to benchmarks, so a benchmark that
-// never ends would otherwise hang the check.
+// never ends would otherwise hang the check. SIGQUIT comes first, because a Go
+// program answers it with the stacks that show which benchmark it was in.
 func cmdLimit(args []string) (int, error) {
 	if len(args) < 2 {
 		return 2, fmt.Errorf("usage: allocwatch limit <seconds> <command> [args]")
@@ -242,12 +255,14 @@ func cmdLimit(args []string) (int, error) {
 	timedOut := make(chan struct{})
 	timer := time.AfterFunc(time.Duration(seconds)*time.Second, func() {
 		close(timedOut)
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		_ = cmd.Process.Signal(syscall.SIGQUIT)
+		time.AfterFunc(quitGrace, func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
 	})
 	defer timer.Stop()
 	err = cmd.Wait()
 	select {
 	case <-timedOut:
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		return limitExit, nil
 	default:
 	}
@@ -260,6 +275,8 @@ func cmdLimit(args []string) (int, error) {
 
 // limitExit is the exit code for a command that ran out of time, as in timeout(1).
 const limitExit = 124
+
+const quitGrace = 2 * time.Second
 
 func cmdReport(args []string) (int, error) {
 	fs := flag.NewFlagSet("report", flag.ContinueOnError)
