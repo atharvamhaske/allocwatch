@@ -9,7 +9,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: allocwatch <scan|probe|report|upload> ...")
+		fmt.Fprintln(os.Stderr, "usage: allocwatch <scan|probe|analyze|report|upload> ...")
 		os.Exit(2)
 	}
 	var err error
@@ -18,6 +18,8 @@ func main() {
 		err = cmdScan(os.Args[2:])
 	case "probe":
 		err = cmdProbe(os.Args[2:])
+	case "analyze":
+		err = cmdAnalyze(os.Args[2:])
 	case "report":
 		code, reportErr := cmdReport(os.Args[2:])
 		if reportErr != nil {
@@ -47,12 +49,44 @@ func cmdScan(args []string) error {
 	if err != nil {
 		return err
 	}
-	if !repoHasBenchmarks(mods) {
+	if len(mods) == 0 {
 		fmt.Println("none")
 		return nil
 	}
 	fmt.Print(FormatScan(*root, mods))
 	return nil
+}
+
+func cmdAnalyze(args []string) error {
+	fs := flag.NewFlagSet("analyze", flag.ContinueOnError)
+	root := fs.String("root", ".", "head repository root")
+	baseRoot := fs.String("base-root", "", "base checkout")
+	work := fs.String("work", "", "temporary directory for tools and tidy copies")
+	out := fs.String("out", "", "write findings JSON")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *work == "" || *out == "" {
+		return fmt.Errorf("analyze needs -work and -out")
+	}
+	res, err := RunAnalysis(AnalyzeConfig{
+		Root:        *root,
+		BaseRoot:    *baseRoot,
+		Work:        *work,
+		Vet:         envOn("ALLOCWATCH_VET", true),
+		Staticcheck: envOn("ALLOCWATCH_STATICCHECK", true),
+		Govuln:      envOn("ALLOCWATCH_GOVULNCHECK", true),
+		Tidy:        envOn("ALLOCWATCH_TIDY", true),
+		Race:        envOn("ALLOCWATCH_RACE", true),
+		Budget:      analyzeBudget(),
+	})
+	if err != nil {
+		return err
+	}
+	for _, note := range res.Skipped {
+		fmt.Println(note)
+	}
+	return writeAnalyzeJSON(*out, res)
 }
 
 func cmdProbe(args []string) error {
@@ -96,7 +130,8 @@ func cmdReport(args []string) (int, error) {
 	bytesPct := fs.String("bytes-pct", "10", "B/op percent threshold")
 	bytesMin := fs.String("bytes-min", "64", "B/op minimum absolute rise")
 	leakSlack := fs.String("leak-slack", "0", "allowed extra leftover goroutines")
-	jsonPath := fs.String("json", "", "write schema 1 JSON report")
+	jsonPath := fs.String("json", "", "write schema 2 JSON report")
+	findingsPath := fs.String("findings", "", "static analysis findings JSON")
 	htmlPath := fs.String("html", "", "write a single-file HTML report")
 	baseSHA := fs.String("base-sha", "", "base revision")
 	headSHA := fs.String("head-sha", "", "head revision")
@@ -157,6 +192,12 @@ func cmdReport(args []string) (int, error) {
 	if err != nil {
 		return 2, err
 	}
+	analyzed, err := loadAnalyzeJSON(*findingsPath)
+	if err != nil {
+		return 2, err
+	}
+	in.Findings = analyzed.Findings
+	in.AnalyzeSkipped = analyzed.Skipped
 	for _, r := range in.HeadLeaks {
 		if r.Status == "skipped-testmain" {
 			in.SkippedLeak = append(in.SkippedLeak, r.Package)

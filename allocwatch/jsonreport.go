@@ -7,10 +7,11 @@ import (
 	"time"
 )
 
-const reportSchema = 1
+const reportSchema = 2
 
-// Document is AllocWatch report schema 1.
+// Document is AllocWatch report schema 2.
 // ns/op is recorded for display and is never a gate.
+// Schema 2 adds findings. Schema 1 reports stay valid for the server.
 type Document struct {
 	Schema      int         `json:"schema"`
 	Tool        string      `json:"tool"`
@@ -20,6 +21,7 @@ type Document struct {
 	Thresholds  ThresholdJS `json:"thresholds"`
 	Benchmarks  []BenchJS   `json:"benchmarks"`
 	Leaks       []LeakJS    `json:"leaks"`
+	Findings    []Finding   `json:"findings"`
 	Skipped     []SkipJS    `json:"skipped"`
 	Hints       []string    `json:"hints"`
 	Gofunc      GofuncJS    `json:"gofunc"`
@@ -138,6 +140,7 @@ func BuildDocument(in ReportInput, meta ReportMeta) (Document, bool, error) {
 		},
 		Benchmarks: []BenchJS{},
 		Leaks:      []LeakJS{},
+		Findings:   []Finding{},
 		Skipped:    []SkipJS{},
 		Hints:      []string{},
 		Gofunc: GofuncJS{
@@ -149,10 +152,10 @@ func BuildDocument(in ReportInput, meta ReportMeta) (Document, bool, error) {
 		doc.Verdict = "skipped"
 		reason := meta.SkipReason
 		if reason == "" {
-			reason = "No Go benchmarks found."
+			reason = "No Go modules found."
 		}
 		doc.Skipped = append(doc.Skipped, SkipJS{Package: "", Reason: reason})
-		doc.Hints = []string{"Add a Go benchmark if you want AllocWatch to compare allocations on the next pull request."}
+		doc.Hints = []string{"Add a Go module if you want AllocWatch to compare allocations and run static analysis on the next pull request."}
 		return doc, false, nil
 	}
 
@@ -233,17 +236,28 @@ func BuildDocument(in ReportInput, meta ReportMeta) (Document, bool, error) {
 		addLeak(r.Package)
 	}
 
+	for _, f := range in.Findings {
+		doc.Findings = append(doc.Findings, sanitizeFinding(f))
+		if f.Status == "new" {
+			failed = true
+		}
+	}
+	for _, note := range in.AnalyzeSkipped {
+		doc.Skipped = append(doc.Skipped, SkipJS{Package: "", Reason: note})
+	}
+
 	if failed {
 		doc.Verdict = "fail"
 		doc.Hints = []string{
 			"Open the listed benchmark and look for new allocations on that path.",
 			"Common causes are fmt.Sprintf, extra slice or string copies, a dropped sync.Pool, or a bytes and string conversion inside a loop.",
 			"For a goroutine leak, close servers and channels, and wait for every goroutine the test starts.",
+			"A new static analysis finding is one that was not present on the base commit. Existing findings stay in the report and do not fail the check.",
 			"ns/op is shown for context. AllocWatch does not fail a pull request because a benchmark got slower.",
 		}
 	} else {
 		doc.Verdict = "pass"
-		doc.Hints = []string{"No benchmark rose past the allocation threshold, and no new goroutine leak was found."}
+		doc.Hints = []string{"No benchmark rose past the allocation threshold, no new goroutine leak was found, and static analysis found nothing new."}
 	}
 
 	addFollowUp(in.Root, &doc, meta)

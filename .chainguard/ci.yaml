@@ -1,10 +1,11 @@
 # AllocWatch fails a pull request when Go benchmarks allocate more, use more
-# memory, or leave extra goroutines behind. Copy .chainguard/ and allocwatch/
+# memory, or leave extra goroutines behind. It also fails on static analysis
+# findings that the pull request introduces. Copy .chainguard/ and allocwatch/
 # into another repo. Checks does not allow the comparer files under .chainguard/.
 # This check blocks merge. Set advisory: true to report without blocking.
 version: 1
 environment:
-  packages: [bash, git, go]
+  packages: [bash, git, go, build-base]
   vars:
     TMPDIR: /var/tmp
     GOTOOLCHAIN: local
@@ -15,19 +16,28 @@ environment:
     ALLOCWATCH_BYTES_PCT: "10"
     ALLOCWATCH_BYTES_MIN: "64"
     ALLOCWATCH_GOROUTINE_SLACK: "0"
+    ALLOCWATCH_VET: "1"
+    ALLOCWATCH_STATICCHECK: "1"
+    ALLOCWATCH_GOVULNCHECK: "1"
+    ALLOCWATCH_TIDY: "1"
+    ALLOCWATCH_RACE: "1"
+    ALLOCWATCH_STATIC_BUDGET: "8m"
 checks:
   allocwatch:
     description: >-
       Runs Go benchmarks on the base commit and the pull request. Fails when
-      allocs/op or B/op rise past the configured threshold, or when tests leave
-      extra goroutines behind.
+      allocs/op or B/op rise past the configured threshold, when tests leave
+      extra goroutines behind, or when static analysis finds a new issue.
     shell: bash
     timeout: 30m
     script: bash allocwatch/run.sh
     network:
       # Reports stay in this VM. To keep history, set ALLOCWATCH_SERVER_URL and add
       # your server's host here. The README covers the token.
+      # govulncheck reads the Go vulnerability database from vuln.go.dev.
+      # staticcheck and govulncheck install from the module proxy.
       egress:
         - proxy.golang.org
         - sum.golang.org
+        - vuln.go.dev
       policy: deny

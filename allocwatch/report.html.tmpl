@@ -30,8 +30,8 @@
   .small { font-size: 13px; color: var(--faint); }
   .verdict { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 13px; color: var(--faint); }
   .verdict::before { content: ""; width: 6px; height: 6px; border-radius: 1px; background: var(--rest); }
-  .fail, .regressed, .leaked { color: var(--accent); }
-  .fail::before, .regressed::before, .leaked::before { background: var(--accent); }
+  .fail, .regressed, .leaked, .new { color: var(--accent); }
+  .fail::before, .regressed::before, .leaked::before, .new::before { background: var(--accent); }
   .facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px 24px; margin-top: 32px; border-top: 1px solid var(--line); padding-top: 24px; }
   .facts dt { font-size: 12px; color: var(--faint); }
   .facts dd { margin-top: 2px; font-size: 12.5px; }
@@ -146,6 +146,13 @@
     <p>Goroutines left after the tests went from {{num .BaseDelta}} to {{num .HeadDelta}}. The line is the first <code>go</code> statement in the package, so start there.</p>
   </article>
   {{end}}
+  {{- range newFinding .Findings}}
+  <article>
+    <div class="head"><h3>{{.Analyzer}} {{.Rule}}</h3>{{if .File}}<code>{{place .File .Line}}</code>{{end}}</div>
+    <p>{{.Message}}</p>
+    {{- if https .URL}}<p class="small"><a href="{{https .URL}}">{{https .URL}}</a></p>{{end}}
+  </article>
+  {{end}}
 </section>
 {{end}}
 {{- if .Benchmarks}}
@@ -164,6 +171,17 @@
     {{- end}}
     </tbody>
   </table>
+</section>
+{{end}}
+{{- if .Findings}}
+<section>
+  <h2>Static analysis</h2>
+  <p>Allocations stay the headline. A finding fails the check only when it is new on this pull request. Matching ignores line numbers, so old debt does not block.</p>
+  <ul class="rows">
+  {{- range .Findings}}
+    <li><span>{{if .File}}<span class="mono">{{place .File .Line}}</span> {{end}}{{.Analyzer}} {{.Rule}}: {{.Message}}</span><span>{{template "verdict" .Status}}</span></li>
+  {{- end}}
+  </ul>
 </section>
 {{end}}
 {{- if .Leaks}}

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# AllocWatch runner. Compares Go benchmarks and leftover goroutines
-# between CHAINGUARD_BASE_REVISION and HEAD.
+# AllocWatch runner. Compares Go benchmarks, leftover goroutines, and
+# static analysis findings between CHAINGUARD_BASE_REVISION and HEAD.
 set -euo pipefail
 
 die() {
@@ -126,14 +126,14 @@ if [ -f "$root/go.work" ]; then
 fi
 
 if grep -qx 'none' "$scan_file"; then
-  "$bin" report -skipped -skip-reason "No Go benchmarks found." \
+  "$bin" report -skipped -skip-reason "No Go modules found." \
     -json "$out_dir/report.json" -html "$out_dir/report.html" \
     -base-sha "$base_rev" -head-sha "$head_sha" -go-version "$go_version" \
     -count "$count" -benchtime "$benchtime" -repo-url "$repo_url" -workspace "$workspace"
   echo "::sandbox-summary::"
   echo "### AllocWatch: Skipped"
   echo
-  echo "No Go benchmarks found."
+  echo "No Go modules found."
   echo "::end-sandbox-summary::"
   upload_report
   exit 0
@@ -146,7 +146,7 @@ base_scan="$work/base.scan"
 "$bin" scan -root "$base_tree" > "$base_scan" || true
 
 # Keep module downloads on the public Go proxy. The check allowlist
-# permits only proxy.golang.org and sum.golang.org.
+# permits proxy.golang.org, sum.golang.org, and vuln.go.dev.
 export GOPROXY=https://proxy.golang.org
 export GOSUMDB=sum.golang.org
 export GOFLAGS=
@@ -220,7 +220,9 @@ run_bench() {
       export GOFLAGS
     fi
     # -run=^$ skips tests so the bench output stays about allocations.
-    go test -bench=. -benchmem -count="$count" -benchtime="$benchtime" -run='^$' -timeout 15m "$arg"
+    # Vet runs in the static analysis stage, so a printf mistake is a finding
+    # and not a failed benchmark compile.
+    go test -bench=. -benchmem -count="$count" -benchtime="$benchtime" -run='^$' -vet=off -timeout 15m "$arg"
   ) >> "$out" 2> "$err"; then
     cat "$err" >&2
     if grep -Eiq 'cgo|gcc' "$err" && ! command -v gcc >/dev/null 2>&1; then
@@ -356,6 +358,13 @@ while IFS=$'\t' read -r kind a b c _ e; do
   esac
 done < "$scan_file"
 
+findings_file="$work/findings.json"
+echo "AllocWatch: static analysis"
+if ! "$bin" analyze -root "$root" -base-root "$base_tree" -work "$work/analyze" -out "$findings_file"; then
+  echo "Skipped: static analysis: the analyzer did not finish"
+  printf '%s\n' '{"findings":[],"skipped":["Skipped: static analysis: the analyzer did not finish"]}' > "$findings_file"
+fi
+
 set +e
 "$bin" report \
   -root "$root" \
@@ -363,6 +372,7 @@ set +e
   -head-bench "$head_bench" \
   -base-leak "$base_leak" \
   -head-leak "$head_leak" \
+  -findings "$findings_file" \
   -allocs-pct "$allocs_pct" \
   -allocs-min "$allocs_min" \
   -bytes-pct "$bytes_pct" \

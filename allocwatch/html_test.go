@@ -32,8 +32,9 @@ func TestHTMLEscapesReportStrings(t *testing.T) {
 			Name: evil, Package: evil, File: evil, Verdict: "regressed", Allocs: metric, Bytes: metric,
 			Sites: []AllocSite{{Function: evil, Allocs: 3}}, Reproduce: evil,
 		}},
-		Leaks: []LeakJS{{Package: evil, File: evil, Line: 3, Verdict: "leaked", Reason: evil}, {Package: evil, Verdict: evil, Reason: evil}},
-		Hints: []string{evil},
+		Leaks:    []LeakJS{{Package: evil, File: evil, Line: 3, Verdict: "leaked", Reason: evil}, {Package: evil, Verdict: evil, Reason: evil}},
+		Findings: []Finding{{File: evil, Line: 4, Analyzer: evil, Rule: evil, Message: evil, URL: "javascript:alert(3)", Status: "new"}},
+		Hints:    []string{evil},
 		Gofunc: GofuncJS{Steps: []GofuncStep{{
 			Title: evil, CLI: evil, Note: evil, OpenURL: "javascript:alert(3)",
 		}}},
@@ -75,7 +76,7 @@ func TestHTMLShowsEachVerdict(t *testing.T) {
 	}{
 		"fail":    {fail, []string{"1 benchmark regressed.", "1 package leaks.", "demo/handler_test.go:21", "1,008 → 1,691", "&#43;68%", "width: 60%", "0 → 2"}},
 		"pass":    {Document{Verdict: "pass"}, []string{"No allocation regression."}},
-		"skipped": {Document{Verdict: "skipped", Skipped: []SkipJS{{Reason: "No Go benchmarks found."}}}, []string{"Nothing to compare.", "No Go benchmarks found."}},
+		"skipped": {Document{Verdict: "skipped", Skipped: []SkipJS{{Reason: "No Go modules found."}}}, []string{"Nothing to compare.", "No Go modules found."}},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

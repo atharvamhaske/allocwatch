@@ -9,14 +9,16 @@ import (
 
 // ReportInput is everything the comparer needs to print the check result.
 type ReportInput struct {
-	Root        string
-	BaseBench   []BenchRun
-	HeadBench   []BenchRun
-	BaseLeaks   []LeakResult
-	HeadLeaks   []LeakResult
-	Thresholds  Thresholds
-	LeakSlack   int
-	SkippedLeak []string
+	Root           string
+	BaseBench      []BenchRun
+	HeadBench      []BenchRun
+	BaseLeaks      []LeakResult
+	HeadLeaks      []LeakResult
+	Thresholds     Thresholds
+	LeakSlack      int
+	SkippedLeak    []string
+	Findings       []Finding
+	AnalyzeSkipped []string
 }
 
 // WriteReport prints regression lines, a table, hints, annotations and a
@@ -74,6 +76,26 @@ func WriteReport(w io.Writer, in ReportInput) (bool, error) {
 		fmt.Fprintln(w, "No allocation or goroutine regression.")
 	}
 	fmt.Fprintln(w)
+
+	newStatic := newFindings(in.Findings)
+	if len(newStatic) > 0 {
+		failed = true
+		fmt.Fprintln(w, "New static analysis findings")
+		for _, f := range newStatic {
+			line := formatFinding(f)
+			fmt.Fprintln(w, line)
+			findings = append(findings, line)
+		}
+		fmt.Fprintln(w)
+	} else if len(in.Findings) > 0 {
+		fmt.Fprintf(w, "Static analysis: %d existing finding(s), none new.\n\n", len(in.Findings))
+	}
+	for _, note := range in.AnalyzeSkipped {
+		fmt.Fprintln(w, note)
+	}
+	if len(in.AnalyzeSkipped) > 0 {
+		fmt.Fprintln(w)
+	}
 
 	fmt.Fprintln(w, "Base vs head")
 	fmt.Fprintf(w, "%-40s %-28s %12s %12s %12s %12s %s\n",
@@ -174,6 +196,9 @@ func WriteReport(w io.Writer, in ReportInput) (bool, error) {
 		msg := fmt.Sprintf("%s leftover goroutines %d -> %d", leak.Package, leak.BaseDelta, leak.HeadDelta)
 		emit(leak.File, leak.Line, "AllocWatch leak", msg)
 	}
+	for _, f := range newStatic {
+		emit(f.File, f.Line, "AllocWatch "+f.Analyzer, formatFinding(f))
+	}
 
 	fmt.Fprintln(w, "::sandbox-summary::")
 	if failed {
@@ -182,14 +207,29 @@ func WriteReport(w io.Writer, in ReportInput) (bool, error) {
 			fmt.Fprintf(w, "- `%s`\n", line)
 		}
 		fmt.Fprintln(w)
-		fmt.Fprintln(w, "Fix the extra allocations or the leaked goroutine, then push again.")
+		fmt.Fprintln(w, "Fix the extra allocations, the leaked goroutine, or the new static analysis finding, then push again.")
 	} else {
 		fmt.Fprintln(w, "### AllocWatch: passed")
 		fmt.Fprintln(w)
-		fmt.Fprintln(w, "No benchmark rose past the allocation threshold, and no new goroutine leak was found.")
+		fmt.Fprintln(w, "No benchmark rose past the allocation threshold, no new goroutine leak was found, and static analysis found nothing new.")
 	}
 	fmt.Fprintln(w, "::end-sandbox-summary::")
 	return failed, nil
+}
+
+func formatFinding(f Finding) string {
+	place := f.File
+	if f.Line > 0 && place != "" {
+		place = fmt.Sprintf("%s:%d", f.File, f.Line)
+	}
+	if place == "" {
+		place = f.Analyzer
+	}
+	rule := f.Rule
+	if rule == "" {
+		rule = f.Analyzer
+	}
+	return fmt.Sprintf("%s %s %s: %s", place, f.Analyzer, rule, f.Message)
 }
 
 func metricCell(status string, v float64, show bool) string {

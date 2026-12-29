@@ -28,11 +28,18 @@ var reportTemplate = template.Must(template.New("report").Funcs(template.FuncMap
 	"when":      formatWhen,
 	"words":     func(command string) []string { return strings.Split(command, " ") },
 	"goVersion": func(v string) string { return strings.TrimPrefix(v, "go") },
+	"https":     safeFindingURL,
 	"regressed": func(rows []BenchJS) []BenchJS {
 		return keep(rows, func(r BenchJS) bool { return r.Verdict == "regressed" })
 	},
 	"leaked": func(rows []LeakJS) []LeakJS {
 		return keep(rows, func(r LeakJS) bool { return r.Verdict == "leaked" })
+	},
+	"newFinding": func(rows []Finding) []Finding {
+		return keep(rows, func(r Finding) bool { return r.Status == "new" })
+	},
+	"oldFinding": func(rows []Finding) []Finding {
+		return keep(rows, func(r Finding) bool { return r.Status == "existing" })
 	},
 	"named": func(name string, m MetricJS) any {
 		return struct {
@@ -88,6 +95,11 @@ func headline(doc Document) []string {
 		out = append(out, "1 package leaks.")
 	} else if n > 1 {
 		out = append(out, fmt.Sprintf("%d packages leak.", n))
+	}
+	if n := len(keep(doc.Findings, func(r Finding) bool { return r.Status == "new" })); n == 1 {
+		out = append(out, "1 new static analysis finding.")
+	} else if n > 1 {
+		out = append(out, fmt.Sprintf("%d new static analysis findings.", n))
 	}
 	return out
 }

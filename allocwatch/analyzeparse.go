@@ -1,0 +1,330 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+var (
+	vetLine  = regexp.MustCompile(`^(?:vet:\s+)?(.+?):(\d+)(?::(\d+))?:\s+(.*)$`)
+	raceHead = regexp.MustCompile(`(?i)^WARNING: DATA RACE`)
+	raceFunc = regexp.MustCompile(`^\s*([A-Za-z0-9_./]+)\(`)
+)
+
+func parseVetOutput(root, module string, raw []byte) []Finding {
+	var out []Finding
+	sc := bufio.NewScanner(bytes.NewReader(raw))
+	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "go:") {
+			continue
+		}
+		m := vetLine.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		n, _ := strconv.Atoi(m[2])
+		file := moduleRel(root, module, m[1])
+		if file == "" {
+			continue
+		}
+		msg := strings.TrimSpace(m[4])
+		rule := vetRule(msg)
+		out = append(out, Finding{
+			File:     file,
+			Line:     n,
+			Analyzer: "vet",
+			Rule:     rule,
+			Message:  msg,
+			URL:      "https://pkg.go.dev/cmd/vet",
+		})
+	}
+	return out
+}
+
+func vetRule(msg string) string {
+	msg = strings.ToLower(msg)
+	switch {
+	case strings.Contains(msg, "printf") || strings.Contains(msg, "format"):
+		return "printf"
+	case strings.Contains(msg, "unreachable"):
+		return "unreachable"
+	case strings.Contains(msg, "copylock") || strings.Contains(msg, "copies lock"):
+		return "copylocks"
+	case strings.Contains(msg, "nilness") || strings.Contains(msg, "nil "):
+		return "nilness"
+	default:
+		return "vet"
+	}
+}
+
+type staticcheckJSON struct {
+	Code     string `json:"code"`
+	Severity string `json:"severity"`
+	Location struct {
+		File   string `json:"file"`
+		Line   int    `json:"line"`
+		Column int    `json:"column"`
+	} `json:"location"`
+	Message string `json:"message"`
+}
+
+func parseStaticcheckJSON(root, module string, raw []byte) ([]Finding, error) {
+	var out []Finding
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	for {
+		var row staticcheckJSON
+		if err := dec.Decode(&row); err != nil {
+			if err == io.EOF {
+				return out, nil
+			}
+			// staticcheck can mix a compile error with JSON. Keep what parsed.
+			if len(out) > 0 {
+				return out, nil
+			}
+			return nil, err
+		}
+		if row.Code == "" && row.Message == "" {
+			continue
+		}
+		file := moduleRel(root, module, row.Location.File)
+		url := ""
+		if row.Code != "" {
+			url = "https://staticcheck.dev/docs/checks/#" + row.Code
+		}
+		out = append(out, Finding{
+			File:     file,
+			Line:     row.Location.Line,
+			Analyzer: "staticcheck",
+			Rule:     row.Code,
+			Message:  row.Message,
+			URL:      url,
+		})
+	}
+}
+
+type vulnMessage struct {
+	OSV *struct {
+		ID      string `json:"id"`
+		Summary string `json:"summary"`
+		Details string `json:"details"`
+	} `json:"osv"`
+	Finding *struct {
+		OSV          string `json:"osv"`
+		FixedVersion string `json:"fixed_version"`
+		Trace        []struct {
+			Module   string `json:"module"`
+			Version  string `json:"version"`
+			Package  string `json:"package"`
+			Function string `json:"function"`
+			Position *struct {
+				Filename string `json:"filename"`
+				Line     int    `json:"line"`
+			} `json:"position"`
+		} `json:"trace"`
+	} `json:"finding"`
+}
+
+func parseGovulncheckJSON(root, module string, raw []byte) ([]Finding, error) {
+	summaries := map[string]string{}
+	var findings []Finding
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	for {
+		var msg vulnMessage
+		if err := dec.Decode(&msg); err != nil {
+			if err == io.EOF {
+				break
+			}
+			if len(findings) > 0 || len(summaries) > 0 {
+				break
+			}
+			return nil, err
+		}
+		if msg.OSV != nil && msg.OSV.ID != "" {
+			summaries[msg.OSV.ID] = firstNonEmpty(msg.OSV.Summary, msg.OSV.Details)
+		}
+		if msg.Finding == nil || msg.Finding.OSV == "" {
+			continue
+		}
+		// Source mode reports a finding for a module even when no symbol is
+		// reached. Keep only traces that name a function: those are reachable.
+		if !reachableVuln(msg.Finding.Trace) {
+			continue
+		}
+		file, line, symbol := vulnSite(root, module, msg.Finding.Trace)
+		rule := msg.Finding.OSV
+		text := summaries[rule]
+		if text == "" {
+			text = rule
+		}
+		if symbol != "" {
+			text = rule + ": " + text + " (" + symbol + ")"
+		}
+		findings = append(findings, Finding{
+			File:     file,
+			Line:     line,
+			Analyzer: "govulncheck",
+			Rule:     rule,
+			Message:  text,
+			URL:      "https://pkg.go.dev/vuln/" + rule,
+		})
+	}
+	return findings, nil
+}
+
+func reachableVuln(trace []struct {
+	Module   string `json:"module"`
+	Version  string `json:"version"`
+	Package  string `json:"package"`
+	Function string `json:"function"`
+	Position *struct {
+		Filename string `json:"filename"`
+		Line     int    `json:"line"`
+	} `json:"position"`
+}) bool {
+	for _, frame := range trace {
+		if frame.Function != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func vulnSite(root, module string, trace []struct {
+	Module   string `json:"module"`
+	Version  string `json:"version"`
+	Package  string `json:"package"`
+	Function string `json:"function"`
+	Position *struct {
+		Filename string `json:"filename"`
+		Line     int    `json:"line"`
+	} `json:"position"`
+}) (string, int, string) {
+	var symbol string
+	for i := len(trace) - 1; i >= 0; i-- {
+		frame := trace[i]
+		if frame.Function != "" && symbol == "" {
+			symbol = frame.Function
+			if frame.Package != "" {
+				symbol = frame.Package + "." + frame.Function
+			}
+		}
+		if frame.Position != nil && frame.Position.Filename != "" {
+			file := moduleRel(root, module, frame.Position.Filename)
+			if file != "" {
+				return file, frame.Position.Line, symbol
+			}
+		}
+	}
+	return "", 0, symbol
+}
+
+func parseTidyDiff(module, diff string) []Finding {
+	diff = strings.TrimSpace(diff)
+	if diff == "" {
+		return nil
+	}
+	file := "go.mod"
+	if module != "" && module != "." {
+		file = module + "/go.mod"
+	}
+	msg := "go.mod or go.sum is not tidy"
+	if strings.Contains(diff, "go.sum") && !strings.Contains(diff, "go.mod") {
+		file = strings.Replace(file, "go.mod", "go.sum", 1)
+		msg = "go.sum is not tidy"
+	}
+	return []Finding{{
+		File:     file,
+		Line:     1,
+		Analyzer: "tidy",
+		Rule:     "mod-tidy",
+		Message:  msg,
+		URL:      "https://go.dev/ref/mod#go-mod-tidy",
+		Key:      findingKey("tidy", "mod-tidy", file, module+"\n"+normalizeTidyDiff(diff)),
+	}}
+}
+
+func normalizeTidyDiff(diff string) string {
+	var b strings.Builder
+	for _, line := range strings.Split(diff, "\n") {
+		if strings.HasPrefix(line, "+++") || strings.HasPrefix(line, "---") || strings.HasPrefix(line, "@@") || strings.HasPrefix(line, "diff ") || strings.HasPrefix(line, "index ") {
+			continue
+		}
+		b.WriteString(strings.TrimSpace(line))
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+func parseRaceOutput(root, module, pkg string, raw []byte) []Finding {
+	text := string(raw)
+	if !raceHead.MatchString(text) && !strings.Contains(text, "WARNING: DATA RACE") {
+		return nil
+	}
+	var out []Finding
+	chunks := strings.Split(text, "WARNING: DATA RACE")
+	for _, chunk := range chunks[1:] {
+		file, line, sig := raceSite(root, module, chunk)
+		if sig == "" {
+			sig = pkg
+		}
+		msg := "data race"
+		if pkg != "" {
+			msg = "data race in " + pkg
+		}
+		out = append(out, Finding{
+			File:     file,
+			Line:     line,
+			Analyzer: "race",
+			Rule:     "data-race",
+			Message:  msg,
+			URL:      "https://go.dev/doc/articles/race_detector",
+			Key:      findingKey("race", "data-race", file, sig),
+		})
+	}
+	return out
+}
+
+func raceSite(root, module, chunk string) (string, int, string) {
+	var file string
+	var line int
+	var funcs []string
+	for _, raw := range strings.Split(chunk, "\n") {
+		row := strings.TrimSpace(raw)
+		if m := raceFunc.FindStringSubmatch(raw); m != nil && len(funcs) < 8 {
+			funcs = append(funcs, m[1])
+		}
+		if i := strings.LastIndex(row, ".go:"); i >= 0 {
+			pathPart := row[:i+3]
+			rest := row[i+4:]
+			n := 0
+			for _, c := range rest {
+				if c < '0' || c > '9' {
+					break
+				}
+				n = n*10 + int(c-'0')
+			}
+			rel := moduleRel(root, module, pathPart)
+			if rel != "" && file == "" {
+				file = rel
+				line = n
+			}
+		}
+	}
+	return file, line, strings.Join(funcs, ">")
+}
+
+func skipNote(analyzer, reason string) string {
+	reason = clipText(stripControls(reason), 300)
+	if reason == "" {
+		reason = "the tool did not run"
+	}
+	return fmt.Sprintf("Skipped: %s: %s", analyzer, reason)
+}

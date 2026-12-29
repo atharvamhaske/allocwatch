@@ -1,12 +1,14 @@
-# AllocWatch report schema 1
+# AllocWatch report schema 2
 
 The check writes `report.json` and `report.html`. The JSON is the data boundary for the web report. Timing is included and never gates the check.
+
+Schema 2 adds `findings`. The server still accepts schema 1 reports, which have no `findings` array.
 
 ## Top level
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `schema` | number | Always `1` for this version. |
+| `schema` | number | `2` for reports this version writes. The server also accepts `1`. |
 | `tool` | string | Always `allocwatch`. |
 | `verdict` | string | `pass`, `fail`, or `skipped`. |
 | `generatedAt` | string | UTC time, RFC 3339. |
@@ -14,6 +16,7 @@ The check writes `report.json` and `report.html`. The JSON is the data boundary 
 | `thresholds` | object | Percent and absolute gates, plus goroutine slack. |
 | `benchmarks` | array | One row per benchmark seen on base or head. |
 | `leaks` | array | Goroutine results per package. |
+| `findings` | array | Static analysis results from head, each marked `new` or `existing`. |
 | `skipped` | array | Packages or the whole run that could not be checked, and why. |
 | `hints` | array | Short fix notes. |
 | `gofunc` | object | Optional follow-up. `available` is true only when `gofunc` was on `PATH`. |
@@ -34,6 +37,24 @@ A regressed row can also have:
 ## Leak row
 
 `baseDelta` and `headDelta` are leftover goroutine counts, or `null` when that side was not measured. `verdict` is `ok`, `leaked`, or `skipped`. A package with its own `TestMain` is skipped and logged.
+
+## Finding row
+
+Each finding has:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `file` | string | Path inside the repository, or empty when the tool named no file. |
+| `line` | number | Line on head, for display. Matching does not use the line. |
+| `analyzer` | string | `vet`, `staticcheck`, `govulncheck`, `tidy`, or `race`. |
+| `rule` | string | Check id, such as `printf`, `SA4006`, or `GO-2021-0113`. |
+| `message` | string | What the tool reported. |
+| `url` | string | An `https` page for the rule, or empty. |
+| `status` | string | `new` if the stable key was absent on base, otherwise `existing`. |
+
+The stable key is the analyzer, the rule, the file, and the message with line numbers and addresses removed. A finding that only moved keeps `existing` and does not fail the check. Only `new` findings fail.
+
+A missing or broken analyzer is listed in `skipped` with a reason that starts with `Skipped:`. That never fails the check.
 
 ## gofunc
 

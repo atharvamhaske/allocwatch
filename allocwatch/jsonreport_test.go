@@ -33,7 +33,7 @@ func TestBuildDocumentRegression(t *testing.T) {
 	if !failed || doc.Verdict != "fail" {
 		t.Fatalf("verdict %s failed %v", doc.Verdict, failed)
 	}
-	if doc.Schema != 1 || doc.Tool != "allocwatch" {
+	if doc.Schema != 2 || doc.Tool != "allocwatch" {
 		t.Fatalf("schema %d tool %s", doc.Schema, doc.Tool)
 	}
 	if len(doc.Benchmarks) != 1 {
