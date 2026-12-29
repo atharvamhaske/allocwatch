@@ -6,8 +6,11 @@ import { cva } from "class-variance-authority";
 export const focusRing =
   "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent";
 
+/** Goes with a transition on transform. */
+export const press = "active:scale-[0.97] motion-reduce:active:scale-100";
+
 export const link = [
-  "rounded-sm text-ink underline-offset-4 transition-colors duration-150 ease-out hover:text-accent hover:underline",
+  "rounded-sm text-ink underline-offset-4 transition-colors hover:text-accent hover:underline",
   focusRing,
 ].join(" ");
 
@@ -28,10 +31,10 @@ export const card = "rounded-xl border border-line bg-paper";
 export const buttonVariants = cva(
   [
     "group inline-flex items-center justify-center gap-2 border font-medium tracking-[-0.15px]",
-    "transition-[transform,background-color,border-color,color] duration-150 ease-out active:scale-[0.97]",
+    "transition-[transform,background-color,border-color,color] duration-150 ease-out",
+    press,
     focusRing,
     "disabled:pointer-events-none disabled:opacity-50",
-    "motion-reduce:active:scale-100",
   ],
   {
     variants: {
@@ -58,6 +61,6 @@ export const buttonVariants = cva(
 
 export const fieldVariants = cva([
   "min-h-10 rounded-lg border border-line bg-paper px-3 text-[13px] text-ink placeholder:text-faint",
-  "transition-colors duration-150 ease-out hover:border-key-line",
+  "transition-colors hover:border-key-line",
   "outline-none focus-visible:border-accent focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-accent",
 ]);

@@ -146,7 +146,7 @@ function RepoList() {
                   focusRing,
                 )}
               >
-                <span className="min-w-0 break-words font-mono text-[14px] text-ink underline-offset-4 transition-colors duration-150 ease-out group-hover:text-accent group-hover:underline">
+                <span className="min-w-0 break-words font-mono text-[14px] text-ink underline-offset-4 transition-colors group-hover:text-accent group-hover:underline">
                   {repo.name}
                 </span>
                 <span className="flex shrink-0 items-baseline gap-5 text-[13px] text-faint">
@@ -295,7 +295,7 @@ function Trend({ repo, benchmarks }: { repo: string; benchmarks: Benchmark[] }) 
       ) : points.length === 0 ? (
         <Loading what="the trend" />
       ) : (
-        <div className={cn("mt-5 transition-opacity duration-150 ease-out", stale && "opacity-50")}>
+        <div className={cn("mt-5 transition-opacity", stale && "opacity-50")}>
           <TrendChart
             key={chosen}
             points={points}
@@ -341,7 +341,7 @@ function Runs({ repo, first }: { repo: string; first: RunPage }) {
                 focusRing,
               )}
             >
-              <span className="font-mono text-ink underline-offset-4 transition-colors duration-150 ease-out group-hover:text-accent group-hover:underline">
+              <span className="font-mono text-ink underline-offset-4 transition-colors group-hover:text-accent group-hover:underline">
                 Run {run.id}
               </span>
               <VerdictLabel verdict={run.verdict} className="justify-self-end sm:order-last" />

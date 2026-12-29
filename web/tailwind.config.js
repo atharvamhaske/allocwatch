@@ -53,6 +53,8 @@ const config = {
         display: ["var(--font-geist-mono)", "ui-monospace", "monospace"],
       },
       transitionTimingFunction: {
+        // A color or opacity change. Anything that moves asks for ease-out.
+        DEFAULT: "ease",
         out: "cubic-bezier(0.23, 1, 0.32, 1)",
         "in-out": "cubic-bezier(0.77, 0, 0.175, 1)",
       },
@@ -67,8 +69,8 @@ const config = {
         },
       },
       animation: {
-        "fade-up": "fade-up 500ms cubic-bezier(0.23, 1, 0.32, 1) both",
-        fade: "fade 200ms ease both",
+        "fade-up": "fade-up 250ms cubic-bezier(0.23, 1, 0.32, 1) both",
+        fade: "fade 150ms ease both",
       },
     },
   },

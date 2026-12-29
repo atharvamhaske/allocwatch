@@ -91,7 +91,7 @@ export function ReportView({ initial = null }: { initial?: Opened | null }) {
         {picker}
         <div
           className={cn(
-            "flex min-h-14 items-center justify-between gap-4 border-b px-5 py-2 transition-colors duration-150 ease-out sm:px-11",
+            "flex min-h-14 items-center justify-between gap-4 border-b px-5 py-2 transition-colors sm:px-11",
             dragging ? "border-accent" : "border-line",
           )}
         >
@@ -103,7 +103,7 @@ export function ReportView({ initial = null }: { initial?: Opened | null }) {
           </Button>
         </div>
         {error ? <Problem className="mx-5 mt-5 sm:mx-11">{error}</Problem> : null}
-        <div key={`${opened.name} ${opened.report.generatedAt}`} className="animate-fade">
+        <div key={`${opened.name} ${opened.report.generatedAt}`} className={cn(opened !== initial && "animate-fade")}>
           <ReportBody report={opened.report} />
         </div>
       </>
@@ -120,8 +120,8 @@ export function ReportView({ initial = null }: { initial?: Opened | null }) {
       </p>
       <div
         className={cn(
-          "mt-8 rounded-xl border border-dashed bg-paper px-5 py-7 transition-colors duration-150 ease-out sm:px-7",
-          dragging ? "border-accent" : "border-key-line",
+          "mt-8 rounded-xl border border-dashed bg-paper px-5 py-7 transition-[transform,border-color] duration-150 ease-out sm:px-7",
+          dragging ? "scale-[1.01] border-accent motion-reduce:scale-100" : "border-key-line",
         )}
       >
         <p className="text-[16px] font-medium text-ink">{dragging ? "Drop to open it" : "Drop report.json"}</p>
@@ -146,7 +146,7 @@ export function ReportView({ initial = null }: { initial?: Opened | null }) {
 
 function Problem({ className, children }: { className?: string; children: ReactNode }) {
   return (
-    <p role="alert" className={cn("border-l-2 border-accent pl-3 text-[14px] leading-[1.6] text-ink", className)}>
+    <p role="alert" className={cn("animate-fade border-l-2 border-accent pl-3 text-[14px] leading-[1.6] text-ink", className)}>
       {children}
     </p>
   );

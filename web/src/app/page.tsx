@@ -46,7 +46,7 @@ function Hero() {
         <p className={cn(kicker, enter)}>A Go check for Chainguard® Checks</p>
         <h1
           className={cn(
-            "mt-4 text-balance font-display text-[clamp(36px,9vw,58px)] font-medium leading-[1.1] tracking-[-2px] text-ink [animation-delay:60ms]",
+            "mt-4 text-balance font-display text-[clamp(36px,9vw,58px)] font-medium leading-[1.1] tracking-[-2px] text-ink [animation-delay:50ms]",
             enter,
           )}
         >
@@ -58,7 +58,7 @@ function Hero() {
         </h1>
         <p
           className={cn(
-            "mx-auto mt-5 max-w-[540px] text-pretty text-[16px] leading-[1.8] text-muted [animation-delay:120ms]",
+            "mx-auto mt-5 max-w-[540px] text-pretty text-[16px] leading-[1.8] text-muted [animation-delay:100ms]",
             enter,
           )}
         >
@@ -67,7 +67,7 @@ function Hero() {
         </p>
         <div
           className={cn(
-            "mx-auto mt-7 grid max-w-[440px] gap-3 [animation-delay:180ms] sm:flex sm:justify-center",
+            "mx-auto mt-7 grid max-w-[440px] gap-3 [animation-delay:150ms] sm:flex sm:justify-center",
             enter,
           )}
         >
@@ -80,7 +80,7 @@ function Hero() {
           </ButtonLink>
         </div>
       </div>
-      <ResultCard className={cn("mt-12 [animation-delay:240ms]", enter)} />
+      <ResultCard className={cn("mt-12 [animation-delay:200ms]", enter)} />
     </section>
   );
 }

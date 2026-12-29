@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { formatChange, formatNumber, plural, shortSha } from "../lib/format";
 import { headline, sourceHref, type BenchRow, type Metric, type Report } from "../lib/report";
-import { body, fieldVariants, focusRing, link, pageTitle } from "../lib/styles";
+import { body, fieldVariants, focusRing, link, pageTitle, press } from "../lib/styles";
 import { cn } from "../lib/utils";
 import { Command } from "./Command";
 import { LocalTime } from "./LocalTime";
@@ -301,7 +301,8 @@ function SortHead({
         type="button"
         onClick={() => onSort(name)}
         className={cn(
-          "inline-flex min-h-8 items-center gap-1 rounded-sm transition-colors duration-150 ease-out hover:text-ink",
+          "inline-flex min-h-8 items-center gap-1 rounded-sm transition-[transform,color] duration-150 ease-out hover:text-ink",
+          press,
           focusRing,
           active ? "text-ink" : "text-faint",
         )}
