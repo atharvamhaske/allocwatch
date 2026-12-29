@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>AllocWatch report: {{.Verdict}}</title>
+<style>
+  :root { --ink: #232323; --muted: #666; --faint: #737373; --line: #E5E5E5; --rest: #C9C9C9; --accent: #EA580C; --accent-dark: #C2410C; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #FAFAFA; color: var(--ink); font: 14px/1.7 Inter, system-ui, sans-serif; padding: 0 32px; -webkit-text-size-adjust: 100%; }
+  main { max-width: 800px; min-height: 100vh; margin: 0 auto; border: solid var(--line); border-width: 0 1px; }
+  header { display: flex; align-items: center; height: 72px; padding: 0 44px; font: 500 15px ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: -0.4px; }
+  header b { font-weight: 500; color: var(--accent); }
+  section { border-top: 1px solid var(--line); padding: 60px 44px; }
+  section:first-of-type { padding-top: 40px; }
+  h1 { margin-top: 12px; font: 500 clamp(30px, 7.5vw, 44px)/1.12 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: -1.6px; text-wrap: balance; }
+  h1 span { display: block; }
+  h2 { font-size: 34px; font-weight: 500; line-height: 1.2; letter-spacing: -1.3px; text-wrap: balance; }
+  h3 { font-size: 15px; font-weight: 500; }
+  h4 { margin-top: 28px; font-size: 13px; font-weight: 500; }
+  a { color: inherit; text-underline-offset: 4px; }
+  a:hover { color: var(--accent-dark); }
+  a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 2px; }
+  ul { list-style: none; }
+  code, pre, h3, .mono, td, dd { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-variant-ligatures: none; overflow-wrap: anywhere; }
+  p { color: var(--muted); text-wrap: pretty; }
+  .small { font-size: 13px; color: var(--faint); }
+  .verdict { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 13px; color: var(--faint); }
+  .verdict::before { content: ""; width: 6px; height: 6px; border-radius: 1px; background: var(--rest); }
+  .fail, .regressed, .leaked { color: var(--accent-dark); }
+  .fail::before, .regressed::before, .leaked::before { background: var(--accent); }
+  .facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px 24px; margin-top: 32px; border-top: 1px solid var(--line); padding-top: 24px; }
+  .facts dt { font-size: 12px; color: var(--faint); }
+  .facts dd { margin-top: 2px; font-size: 12.5px; }
+  article { margin-top: 32px; border-top: 1px solid var(--line); padding-top: 24px; }
+  article + article { margin-top: 40px; }
+  .head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 16px; }
+  .head code { font-size: 12px; color: var(--faint); }
+  .metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 24px 40px; margin: 20px 0 16px; }
+  .metrics div { display: grid; grid-template-columns: 34px minmax(0, 1fr) 56px; align-items: center; gap: 6px 8px; font-size: 12px; color: var(--faint); }
+  .metrics strong { grid-column: 1 / 3; font-size: 13px; font-weight: 400; color: var(--muted); }
+  .metrics em { font-style: normal; font-size: 13px; font-weight: 500; text-align: right; white-space: nowrap; }
+  .metrics em.up { color: var(--accent-dark); }
+  .metrics i { height: 10px; border-radius: 0 3px 3px 0; background: var(--rest); }
+  .metrics i.now { background: var(--ink); }
+  .metrics i.up { background: var(--accent); }
+  .metrics output { font: 12px ui-monospace, "SF Mono", Menlo, monospace; text-align: right; color: var(--ink); }
+  .rows { margin-top: 28px; border-bottom: 1px solid var(--line); }
+  h4 + .rows { margin-top: 10px; }
+  .rows li { display: flex; justify-content: space-between; align-items: baseline; gap: 4px 20px; border-top: 1px solid var(--line); padding: 10px 0; font-size: 12.5px; }
+  .rows li > :last-child { flex-shrink: 0; display: flex; gap: 20px; align-items: baseline; }
+  .sites li { justify-content: flex-start; gap: 16px; }
+  .sites li > :last-child { flex-shrink: 1; }
+  .sites b { min-width: 26px; font-weight: 400; color: var(--accent-dark); }
+  figure { margin-top: 20px; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+  figcaption { border-bottom: 1px solid var(--line); padding: 8px 16px; font-size: 12px; color: var(--faint); }
+  pre { padding: 14px 16px; font-size: 12.5px; line-height: 1.75; white-space: pre-wrap; }
+  pre span { display: inline-block; max-width: 100%; }
+  table { width: 100%; margin-top: 28px; border-collapse: collapse; font-size: 12.5px; }
+  th { padding-bottom: 8px; font-size: 13px; font-weight: 400; color: var(--faint); text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  tr { border-bottom: 1px solid var(--line); }
+  td { padding: 12px 0 12px 16px; text-align: right; vertical-align: top; }
+  td:first-child { padding-left: 0; }
+  td small { display: block; font-size: 12px; color: var(--faint); }
+  td small.up { color: var(--accent-dark); }
+  td .verdict { font-family: Inter, system-ui, sans-serif; }
+  .hints { margin: 24px 0 36px; display: grid; gap: 10px; color: var(--muted); }
+  .hints li { padding-left: 14px; position: relative; }
+  .hints li::before { content: ""; position: absolute; left: 0; top: 9px; width: 6px; height: 6px; border-radius: 1px; background: var(--rest); }
+  figure + .small { margin-top: 10px; }
+  @media (max-width: 640px) {
+    body { padding: 0 12px; }
+    header { height: 64px; padding: 0 20px; }
+    section { padding: 40px 20px; }
+    section:first-of-type { padding-top: 32px; }
+    h2 { font-size: 27px; }
+    .facts { grid-template-columns: 1fr 1fr; }
+    .metrics { grid-template-columns: 1fr; }
+    .rows:not(.sites) li { flex-direction: column; }
+    thead { position: absolute; clip-path: inset(50%); }
+    table, tbody, tr { display: block; }
+    tr { padding: 14px 0; border-top: 1px solid var(--line); border-bottom: 0; }
+    td, td:first-child { display: flex; flex-wrap: wrap; gap: 0 8px; padding: 2px 0; text-align: left; }
+    td small { align-self: center; }
+    td:first-child small { width: 100%; }
+    td[data-label]::before { content: attr(data-label); width: 72px; font: 13px/1.7 Inter, system-ui, sans-serif; color: var(--faint); }
+  }
+  @media print { body { background: #fff; padding: 0; } main { border: 0; } article, figure, tr { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<main>
+<header><span>Alloc<b>W</b>atch</span></header>
+{{define "verdict"}}<span class="verdict {{.}}">{{label .}}</span>{{end -}}
+{{define "metric"}}<div>
+  <strong>{{.Name}}</strong><em{{if .M.Failed}} class="up"{{end}}>{{or (change .M) "no change"}}</em>
+  <span>base</span><i style="width: {{width .M .M.Base}}%"></i><output>{{num .M.Base}}</output>
+  <span>head</span><i class="{{if .M.Failed}}up{{else}}now{{end}}" style="width: {{width .M .M.Head}}%"></i><output>{{num .M.Head}}</output>
+</div>{{end -}}
+{{/* Each word is its own box, so a command wraps between flags and not inside one. */ -}}
+{{define "command"}}{{range $i, $word := words .}}{{if $i}} {{end}}<span>{{$word}}</span>{{end}}{{end -}}
+{{define "cell"}}{{$c := change .}}{{if $c}}{{num .Base}} → {{num .Head}}<small{{if .Failed}} class="up"{{end}}>{{$c}}</small>{{else if .Head}}{{num .Head}}{{else}}{{num .Base}}{{end}}{{end -}}
+<section>
+  {{template "verdict" .Verdict}}
+  <h1>{{range headline .}}<span>{{.}}</span>{{end}}</h1>
+  {{- if eq .Verdict "skipped"}}{{range .Skipped}}
+  <p style="margin-top: 16px">{{.Reason}}</p>{{end}}{{end}}
+  <dl class="facts">
+    <div><dt>Base</dt><dd title="{{.Meta.BaseSHA}}">{{short .Meta.BaseSHA}}</dd></div>
+    <div><dt>Head</dt><dd title="{{.Meta.HeadSHA}}">{{short .Meta.HeadSHA}}</dd></div>
+    <div><dt>Go</dt><dd>{{or (goVersion .Meta.GoVersion) "unknown"}}</dd></div>
+    <div><dt>Samples</dt><dd>{{if eq .Verdict "skipped"}}none{{else}}{{.Meta.Count}} of {{.Meta.Benchtime}}{{end}}</dd></div>
+    <div><dt>allocs/op gate</dt><dd>+{{num .Thresholds.AllocsPct}}% and +{{num .Thresholds.AllocsMin}}</dd></div>
+    <div><dt>B/op gate</dt><dd>+{{num .Thresholds.BytesPct}}% and +{{num .Thresholds.BytesMin}}</dd></div>
+    <div><dt>Extra goroutines</dt><dd>{{.Thresholds.GoroutineSlack}} allowed</dd></div>
+    <div><dt>Checked</dt><dd>{{when .GeneratedAt}}</dd></div>
+  </dl>
+</section>
+{{if eq .Verdict "fail"}}
+<section>
+  <h2>What got worse</h2>
+  {{range regressed .Benchmarks}}
+  <article>
+    <div class="head"><h3>{{.Name}}</h3>{{if .File}}<code>{{place .File .Line}}</code>{{end}}</div>
+    <div class="metrics">
+      {{template "metric" (named "allocs/op" .Allocs)}}
+      {{template "metric" (named "B/op" .Bytes)}}
+    </div>
+    <p class="small">Time went from {{num .Ns.Base}} to {{num .Ns.Head}} ns/op. It never decides the result.</p>
+    {{- if .Sites}}
+    <h4>New allocations per op, by function</h4>
+    <ul class="rows sites mono">{{range .Sites}}<li><b>+{{.Allocs}}</b><span>{{.Function}}</span></li>{{end}}</ul>
+    {{- end}}
+    {{- if .Reproduce}}
+    <figure><figcaption>Profile it on your machine</figcaption><pre>{{template "command" .Reproduce}}</pre></figure>
+    {{- end}}
+  </article>
+  {{end}}
+  {{- range leaked .Leaks}}
+  <article>
+    <div class="head"><h3>{{.Package}}</h3>{{if .File}}<code>{{place .File .Line}}</code>{{end}}</div>
+    <p>Goroutines left after the tests went from {{num .BaseDelta}} to {{num .HeadDelta}}. The line is the first <code>go</code> statement in the package, so start there.</p>
+  </article>
+  {{end}}
+</section>
+{{end}}
+{{- if .Benchmarks}}
+<section>
+  <h2>Every benchmark</h2>
+  <table>
+    <thead><tr><th scope="col">Benchmark</th><th scope="col">allocs/op</th><th scope="col">B/op</th><th scope="col">Result</th></tr></thead>
+    <tbody>
+    {{- range .Benchmarks}}
+      <tr>
+        <td>{{.Name}}<small>{{if .File}}{{place .File .Line}}{{else}}{{.Package}}{{end}}</small></td>
+        <td data-label="allocs/op">{{template "cell" .Allocs}}</td>
+        <td data-label="B/op">{{template "cell" .Bytes}}</td>
+        <td data-label="Result">{{template "verdict" .Verdict}}</td>
+      </tr>
+    {{- end}}
+    </tbody>
+  </table>
+</section>
+{{end}}
+{{- if .Leaks}}
+<section>
+  <h2>Goroutines left after the tests</h2>
+  <ul class="rows">
+  {{- range .Leaks}}
+    <li><span class="mono">{{.Package}}</span><span>{{if eq .Verdict "skipped"}}{{.Reason}}{{else}}<span class="mono">{{num .BaseDelta}} → {{num .HeadDelta}}</span>{{end}}{{template "verdict" .Verdict}}</span></li>
+  {{- end}}
+  </ul>
+</section>
+{{end}}
+{{- if ne .Verdict "pass"}}
+<section>
+  <h2>What to do next</h2>
+  <ul class="hints">{{range .Hints}}<li>{{.}}</li>{{end}}</ul>
+  {{- if .Gofunc.Steps}}
+  <p>If you have <a href="https://gofunc.xyz">gofunc</a>, these run on the machine that wrote the report.</p>
+  {{- range .Gofunc.Steps}}
+  <figure><figcaption>{{.Title}}</figcaption><pre>{{template "command" .CLI}}</pre></figure>
+  {{- if .Note}}<p class="small">{{.Note}}</p>{{end}}
+  {{- end}}
+  {{- end}}
+</section>
+{{end}}
+</main>
+</body>
+</html>

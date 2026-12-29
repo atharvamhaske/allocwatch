@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -65,48 +64,5 @@ func TestSkippedDocument(t *testing.T) {
 	}
 	if failed || doc.Verdict != "skipped" {
 		t.Fatalf("verdict %s", doc.Verdict)
-	}
-}
-
-func TestHTMLEscapesScriptBreak(t *testing.T) {
-	doc := Document{
-		Schema:  1,
-		Tool:    "allocwatch",
-		Verdict: "fail",
-		Benchmarks: []BenchJS{{
-			Name: "Benchmark</script><script>alert(1)</script>",
-		}},
-		Hints:   []string{},
-		Leaks:   []LeakJS{},
-		Skipped: []SkipJS{},
-		Gofunc:  GofuncJS{Steps: []GofuncStep{}},
-	}
-	path := filepath.Join(t.TempDir(), "report.html")
-	if err := writeHTML(path, doc); err != nil {
-		t.Fatal(err)
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := string(raw)
-	if strings.Contains(text, "</script><script>") {
-		t.Fatal("report HTML must not contain a raw script break")
-	}
-	if !strings.Contains(text, `\u003c/script\u003e`) {
-		t.Fatal("expected escaped angle brackets in the embedded JSON")
-	}
-	start := strings.Index(text, `id="report">`)
-	if start < 0 {
-		t.Fatal("missing report script")
-	}
-	payload := text[start+len(`id="report">`):]
-	end := strings.Index(payload, "</script>")
-	var parsed Document
-	if err := json.Unmarshal([]byte(payload[:end]), &parsed); err != nil {
-		t.Fatal(err)
-	}
-	if parsed.Benchmarks[0].Name != doc.Benchmarks[0].Name {
-		t.Fatalf("name %q", parsed.Benchmarks[0].Name)
 	}
 }
