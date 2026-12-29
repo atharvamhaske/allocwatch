@@ -88,13 +88,15 @@ Each run writes `report.json` and `report.html`. The HTML file has no scripts an
 
 Chainguard Checks does not keep files from a run, so on a pull request the log has everything you need to follow up. To keep the reports themselves, run the server below.
 
-The web app in `web/` opens a `report.json` you drop on it. It reads the file in the browser and needs no server. You can host `web/dist` anywhere that serves files, including under a sub path.
+The web app in `web/` opens a `report.json` you drop on it, from schema 1 or 2. It reads the file in the browser and needs no server.
 
 ```bash
 cd web
 npm install
 npm run dev
 ```
+
+It is a Next.js app that builds to plain files. `npm run build` writes them to `web/dist`. You can host that folder anywhere that serves files, including under a sub path.
 
 ## Keep the history
 
@@ -105,7 +107,7 @@ docker compose up --build -d
 docker compose run --rm server repo add your-name/your-repo
 ```
 
-The second command prints the upload token once. The server keeps only its hash. Open http://127.0.0.1:8080/#/history.
+The second command prints the upload token once. The server keeps only its hash. Open http://127.0.0.1:8080/history.html.
 
 To send a report from your machine:
 
@@ -121,7 +123,7 @@ If either variable is missing, the check does not upload and says nothing about 
 
 ### Upload from Chainguard Checks
 
-The default config allows no host except the two Go ones, so uploads stay off until you do all of this:
+The default config allows only the three Go hosts, so uploads stay off until you do all of this:
 
 1. Serve AllocWatch over HTTPS on port 443, behind a proxy that ends TLS. The server itself speaks plain HTTP.
 2. Set `ALLOCWATCH_SERVER_URL` in `.chainguard/ci.yaml`.
