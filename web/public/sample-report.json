@@ -1,0 +1,125 @@
+{
+  "schema": 1,
+  "tool": "allocwatch",
+  "verdict": "fail",
+  "generatedAt": "2026-12-29T12:20:09Z",
+  "meta": {
+    "baseSha": "5a12b62a301dad0c3e2c34b2f6aaa9e862ce2ca6",
+    "headSha": "de5698b5fde1d6c4f2b270358c24ad8602b6af75",
+    "goVersion": "go1.22.2",
+    "count": 5,
+    "benchtime": "200ms",
+    "repoUrl": "",
+    "workspace": ""
+  },
+  "thresholds": {
+    "allocsPct": 10,
+    "allocsMin": 1,
+    "bytesPct": 10,
+    "bytesMin": 64,
+    "goroutineSlack": 0
+  },
+  "benchmarks": [
+    {
+      "package": "allocwatch/demo",
+      "name": "BenchmarkEncode",
+      "dir": "demo",
+      "file": "demo/handler_test.go",
+      "line": 21,
+      "status": "compared",
+      "verdict": "regressed",
+      "allocs": {
+        "base": 10,
+        "head": 16,
+        "delta": 6,
+        "pct": 60,
+        "failed": true
+      },
+      "bytes": {
+        "base": 1032,
+        "head": 1679,
+        "delta": 647,
+        "pct": 62.6937984496124,
+        "failed": true
+      },
+      "ns": {
+        "base": 959.9,
+        "head": 4926,
+        "delta": 3966.1,
+        "pct": 413.17845608917594,
+        "failed": false
+      }
+    }
+  ],
+  "leaks": [
+    {
+      "package": "allocwatch/demo",
+      "dir": "demo",
+      "file": "demo/handler.go",
+      "line": 22,
+      "baseDelta": 0,
+      "headDelta": 1,
+      "baseStatus": "measured",
+      "headStatus": "measured",
+      "verdict": "leaked",
+      "reason": ""
+    }
+  ],
+  "skipped": [],
+  "hints": [
+    "Open the listed benchmark and look for new allocations on that path.",
+    "Common causes are fmt.Sprintf, extra slice or string copies, a dropped sync.Pool, or a bytes and string conversion inside a loop.",
+    "For a goroutine leak, close servers and channels, and wait for every goroutine the test starts.",
+    "ns/op is shown for context. AllocWatch does not fail a pull request because a benchmark got slower."
+  ],
+  "gofunc": {
+    "available": false,
+    "labUrl": "https://gofunc.xyz/lab",
+    "steps": [
+      {
+        "title": "Inspect allocations for BenchmarkEncode",
+        "cli": "gofunc inspect profiles/head-BenchmarkEncode.alloc.pprof",
+        "mcp": {
+          "arguments": {
+            "path": "profiles/head-BenchmarkEncode.alloc.pprof"
+          },
+          "tool": "inspect"
+        },
+        "file": "profiles/head-BenchmarkEncode.alloc.pprof",
+        "openUrl": "https://gofunc.xyz/lab/profiles"
+      },
+      {
+        "title": "Compare the base allocation profile for BenchmarkEncode",
+        "cli": "gofunc inspect profiles/base-BenchmarkEncode.alloc.pprof",
+        "mcp": {
+          "arguments": {
+            "path": "profiles/base-BenchmarkEncode.alloc.pprof"
+          },
+          "tool": "inspect"
+        },
+        "file": "profiles/base-BenchmarkEncode.alloc.pprof",
+        "openUrl": "https://gofunc.xyz/lab/profiles"
+      },
+      {
+        "title": "Trace the tests in allocwatch/demo",
+        "cli": "gofunc trace -dir demo -- go test . -count=1",
+        "mcp": {
+          "arguments": {
+            "command": [
+              "go",
+              "test",
+              ".",
+              "-count=1"
+            ],
+            "dir": "demo",
+            "entry": ".",
+            "mode": "trace"
+          },
+          "tool": "run"
+        },
+        "openUrl": "https://gofunc.xyz/lab/timeline",
+        "note": "Use this when a goroutine leak needs a wait reason and a stack. gofunc is not required for the check."
+      }
+    ]
+  }
+}
