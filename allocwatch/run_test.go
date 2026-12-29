@@ -208,8 +208,19 @@ func TestRunWithHangingBenchmark(t *testing.T) {
 		"go.mod": goMod, "a/work.go": lean, "a/work_test.go": benchDo,
 		"b/work_test.go": testOf("func BenchmarkB(b *testing.B) { time.Sleep(time.Hour) }", "time"),
 	}
-	runCheck(t, base, map[string]string{"a/work.go": heavy}, "ALLOCWATCH_BUDGET=20s").
+	runCheck(t, base, map[string]string{"a/work.go": heavy}, "ALLOCWATCH_BUDGET=60s").
 		want(t, 1, []string{"example.com/app/a BenchmarkDo"}, "example.com/app/b: ran out of time", "raise ALLOCWATCH_BUDGET")
+}
+
+// The regression is in the last benchmark, after more of them than fit in the
+// budget at one second each.
+func TestRunWithTooManyBenchmarks(t *testing.T) {
+	base := map[string]string{
+		"go.mod": goMod, "work.go": lean, "work_test.go": benchDo,
+		"a_test.go": testOf("func BenchmarkA(b *testing.B) {\n\tfor i := range [30]int{} {\n\t\tb.Run(strconv.Itoa(i), func(b *testing.B) {\n\t\t\tfor i := 0; i < b.N; i++ {\n\t\t\t}\n\t\t})\n\t}\n}", "strconv"),
+	}
+	runCheck(t, base, map[string]string{"work.go": heavy}, "ALLOCWATCH_BUDGET=40s", "ALLOCWATCH_BENCHTIME=1s").
+		want(t, 1, []string{"example.com/app BenchmarkDo"}, "example.com/app: round 1 did not finish")
 }
 
 func TestRunWithBenchmarkThatPrints(t *testing.T) {
