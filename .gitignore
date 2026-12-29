@@ -3,3 +3,8 @@
 /allocwatch/allocwatch
 web/node_modules/
 web/dist/
+*.db
+*.db-shm
+*.db-wal
+.env
+/server/server
