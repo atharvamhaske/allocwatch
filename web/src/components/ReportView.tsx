@@ -115,8 +115,8 @@ export function ReportView({ initial = null }: { initial?: Opened | null }) {
       {picker}
       <h1 className={pageTitle}>Open a check result.</h1>
       <p className={cn(body, "mt-4 max-w-[560px]")}>
-        Every run of the check writes a <code className="font-mono text-[14px] text-ink">report.json</code>. Drop it
-        here to see what changed between base and head, and which function allocates more.
+        Drop the <code className="font-mono text-[14px] text-ink">report.json</code> from a run to see allocs/op and B/op
+        on base and head, and the function that allocates more.
       </p>
       <div
         className={cn(

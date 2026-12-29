@@ -72,7 +72,7 @@ export function Findings({ report }: { report: Report }) {
 }
 
 function intro(added: number, old: number): string {
-  if (added > 0) return "A finding fails the check only if base does not have it. Moving code to another line does not make it new.";
+  if (added > 0) return "Only findings that base does not have fail the check.";
   if (old > 0) return "Nothing new. Base already has these, so they do not fail the check.";
   return "No findings from the analyzers that ran.";
 }
