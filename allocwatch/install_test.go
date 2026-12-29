@@ -4,6 +4,8 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -15,6 +17,25 @@ func checkFile(t *testing.T) string {
 		t.Skip("the check file is not next to this copy of allocwatch")
 	}
 	return string(raw)
+}
+
+func TestCheckPinsItsPackages(t *testing.T) {
+	m := regexp.MustCompile(`(?m)^  packages: \[(.+)\]$`).FindStringSubmatch(checkFile(t))
+	if m == nil {
+		t.Fatal("the check file has no package list")
+	}
+	for _, pkg := range strings.Split(m[1], ", ") {
+		name, version, pinned := strings.Cut(pkg, "~")
+		if !pinned {
+			t.Errorf("%s has no version", pkg)
+		}
+		if name == "go-1.27" {
+			patch, err := strconv.Atoi(strings.TrimPrefix(version, "1.27."))
+			if err != nil || patch < 5 {
+				t.Errorf("Go is pinned to %s, want 1.27.5 or later", version)
+			}
+		}
+	}
 }
 
 // checkScript cuts the script out of the check file, so the tests run the same
@@ -77,7 +98,7 @@ func runCheckScript(t *testing.T, toolOnBase bool, base, head map[string]string)
 	writeFiles(t, root, head)
 	gitCommit(t, root, "head")
 
-	cmd := exec.Command("bash", "-e", "-c", script)
+	cmd := exec.Command("sh", "-e", "-c", script)
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(),
 		"CHAINGUARD_BASE_REVISION="+baseSHA, "TMPDIR="+t.TempDir(), "ALLOCWATCH_OUT="+t.TempDir(),
