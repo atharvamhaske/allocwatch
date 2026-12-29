@@ -31,21 +31,26 @@ function Bar({
   max: number;
   tone?: "base" | "head" | "failed";
 }) {
-  const share = value == null || max === 0 ? 0 : (value / max) * 100;
+  // One percent is about two pixels, so a small value still shows next to a large one.
+  const share = value == null || value === 0 || max === 0 ? 0 : Math.max(1, (value / max) * 100);
   return (
     <div className="grid grid-cols-[34px_minmax(0,1fr)_56px] items-center gap-2">
       <span className="text-[12px] text-faint">{label}</span>
-      <span aria-hidden className="h-2.5">
-        <span
-          className={cn("block h-full rounded-r-[3px]", {
-            "bg-rest": tone === "base",
-            "bg-ink": tone === "head",
-            "bg-accent": tone === "failed",
-            "min-w-[2px]": share > 0,
-          })}
-          style={{ width: `${share}%` }}
-        />
-      </span>
+      {/* The width is an SVG attribute because the content policy blocks a style attribute in the page. */}
+      <svg aria-hidden className="h-2.5 w-full">
+        <svg width={`${share}%`} height="100%">
+          <rect
+            x={-3}
+            rx={3}
+            height="100%"
+            className={cn("w-[calc(100%+3px)]", {
+              "fill-rest": tone === "base",
+              "fill-ink": tone === "head",
+              "fill-accent": tone === "failed",
+            })}
+          />
+        </svg>
+      </svg>
       <span className="text-right font-mono text-[12px] tabular-nums text-ink">{formatNumber(value)}</span>
     </div>
   );
