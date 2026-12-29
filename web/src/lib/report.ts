@@ -36,6 +36,16 @@ export type LeakRow = {
   reason: string;
 };
 
+export type Finding = {
+  file: string;
+  line: number;
+  analyzer: string;
+  rule: string;
+  message: string;
+  url: string;
+  status: "new" | "existing";
+};
+
 export type GofuncStep = {
   title: string;
   cli: string;
@@ -64,6 +74,8 @@ export type Report = {
   };
   benchmarks: BenchRow[];
   leaks: LeakRow[];
+  /** Always empty in a schema 1 report. */
+  findings: Finding[];
   skipped: { package: string; reason: string }[];
   hints: string[];
   steps: GofuncStep[];
@@ -110,14 +122,15 @@ export function toReport(raw: unknown): Report {
   if (!isFields(raw) || raw.tool !== "allocwatch") {
     throw new Error("This JSON is not an AllocWatch report. Choose the report.json that the check wrote.");
   }
-  if (raw.schema !== 1) {
+  if (raw.schema !== 1 && raw.schema !== 2) {
     throw new Error("This report uses a newer schema than this page can read. Update the web app and try again.");
   }
   const verdict = raw.verdict;
   if (
     (verdict !== "pass" && verdict !== "fail" && verdict !== "skipped") ||
     !Array.isArray(raw.benchmarks) ||
-    !Array.isArray(raw.leaks)
+    !Array.isArray(raw.leaks) ||
+    (raw.schema === 2 && !Array.isArray(raw.findings))
   ) {
     throw new Error("This report is missing its verdict or its rows. It may have been cut short.");
   }
@@ -162,6 +175,15 @@ export function toReport(raw: unknown): Report {
       verdict: str(row.verdict),
       reason: str(row.reason),
     })),
+    findings: list(raw.schema === 2 ? raw.findings : []).map((row) => ({
+      file: str(row.file),
+      line: num(row.line) ?? 0,
+      analyzer: str(row.analyzer),
+      rule: str(row.rule),
+      message: str(row.message),
+      url: str(row.url).startsWith("https://") ? str(row.url) : "",
+      status: row.status === "new" ? "new" : "existing",
+    })),
     skipped: list(raw.skipped).map((row) => ({ package: str(row.package), reason: str(row.reason) })),
     hints: Array.isArray(raw.hints) ? raw.hints.filter((h): h is string => typeof h === "string") : [],
     steps: list(fields(raw.gofunc).steps).map((step) => ({
@@ -193,8 +215,10 @@ export function headline(report: Report): string[] {
   if (report.verdict === "pass") return ["No allocation regression."];
   const regressed = report.benchmarks.filter((row) => row.verdict === "regressed").length;
   const leaked = report.leaks.filter((row) => row.verdict === "leaked").length;
+  const found = report.findings.filter((row) => row.status === "new").length;
   const parts: string[] = [];
   if (regressed > 0) parts.push(`${plural(regressed, "benchmark")} regressed.`);
   if (leaked > 0) parts.push(`${plural(leaked, "package")} ${leaked === 1 ? "leaks" : "leak"}.`);
+  if (found > 0) parts.push(`${plural(found, "new static analysis finding")}.`);
   return parts;
 }

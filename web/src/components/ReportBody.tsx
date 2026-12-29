@@ -1,11 +1,13 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { formatChange, formatNumber, plural, shortSha } from "../lib/format";
-import { headline, sourceHref, type BenchRow, type Metric, type Report } from "../lib/report";
+import { headline, type BenchRow, type Metric, type Report } from "../lib/report";
 import { body, fieldVariants, focusRing, link, pageTitle, press } from "../lib/styles";
 import { cn } from "../lib/utils";
 import { Command } from "./Command";
+import { Findings } from "./Findings";
 import { LocalTime } from "./LocalTime";
 import { MetricBars } from "./MetricBars";
+import { Place } from "./Place";
 import { Section, VerdictLabel } from "./ui";
 
 // A short list is quicker to read than to filter.
@@ -36,6 +38,7 @@ export function ReportBody({ report }: { report: Report }) {
           </div>
         </Section>
       ) : null}
+      <Findings report={report} />
       {report.benchmarks.length > 0 ? <BenchTable report={report} /> : null}
       {report.leaks.length + report.skipped.length > 0 ? <Goroutines report={report} /> : null}
       {report.verdict !== "pass" && report.hints.length + report.steps.length > 0 ? <NextSteps report={report} /> : null}
@@ -49,7 +52,7 @@ function Summary({ report }: { report: Report }) {
     ["Base", <Commit key="base" repoUrl={meta.repoUrl} sha={meta.baseSha} />],
     ["Head", <Commit key="head" repoUrl={meta.repoUrl} sha={meta.headSha} />],
     ["Go", meta.goVersion.replace(/^go/, "") || "unknown"],
-    ["Samples", report.verdict === "skipped" ? "none" : `${meta.count} of ${meta.benchtime}`],
+    ["Samples", report.benchmarks.length === 0 ? "none" : `${meta.count} of ${meta.benchtime}`],
     ["allocs/op gate", `+${t.allocsPct}% and +${t.allocsMin}`],
     ["B/op gate", `+${t.bytesPct}% and +${t.bytesMin}`],
     ["Extra goroutines", `${t.goroutineSlack} allowed`],
@@ -93,19 +96,6 @@ function ItemHead({ name, place }: { name: string; place: ReactNode }) {
       <h3 className="min-w-0 break-words font-mono text-[15px] font-medium text-ink">{name}</h3>
       <span className="min-w-0 break-words font-mono text-[12px] text-faint">{place}</span>
     </div>
-  );
-}
-
-function Place({ report, file, line }: { report: Report; file: string; line: number }) {
-  if (!file) return null;
-  const text = line > 0 ? `${file}:${line}` : file;
-  const href = sourceHref(report, file, line);
-  return href ? (
-    <a className={cn(link, "text-faint")} href={href}>
-      {text}
-    </a>
-  ) : (
-    <>{text}</>
   );
 }
 

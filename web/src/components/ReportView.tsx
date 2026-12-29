@@ -139,7 +139,7 @@ export function ReportView({ initial = null }: { initial?: Opened | null }) {
         </div>
         {error ? <Problem className="mt-6">{error}</Problem> : null}
       </div>
-      <p className="mt-4 text-[13px] text-faint">Accepts AllocWatch schema 1 JSON, up to 2 MiB.</p>
+      <p className="mt-4 text-[13px] text-faint">Accepts AllocWatch schema 1 and 2 JSON, up to 2 MiB.</p>
     </section>
   );
 }
