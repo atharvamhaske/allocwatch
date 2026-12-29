@@ -1,3 +1,5 @@
 /tmp/
 *.exe
 /allocwatch/allocwatch
+web/node_modules/
+web/dist/

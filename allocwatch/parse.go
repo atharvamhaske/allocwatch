@@ -9,9 +9,11 @@ import (
 )
 
 // Sample is one -benchmem measurement from go test output.
+// Ns is shown in reports and is never used as a gate.
 type Sample struct {
 	Allocs float64
 	Bytes  float64
+	Ns     float64
 }
 
 // BenchRun holds every sample seen for one benchmark in one package.
@@ -109,9 +111,6 @@ func parseBenchLine(line string) (string, Sample, bool) {
 	for i := 2; i < len(fields); i++ {
 		switch fields[i] {
 		case "allocs/op":
-			if i == 0 {
-				continue
-			}
 			v, err := strconv.ParseFloat(fields[i-1], 64)
 			if err != nil {
 				return "", Sample{}, false
@@ -125,6 +124,12 @@ func parseBenchLine(line string) (string, Sample, bool) {
 			}
 			sample.Bytes = v
 			sawBytes = true
+		case "ns/op":
+			v, err := strconv.ParseFloat(fields[i-1], 64)
+			if err != nil {
+				return "", Sample{}, false
+			}
+			sample.Ns = v
 		}
 	}
 	if !sawAllocs || !sawBytes {
@@ -180,6 +185,14 @@ func samplesBytes(samples []Sample) []float64 {
 	out := make([]float64, len(samples))
 	for i, s := range samples {
 		out[i] = s.Bytes
+	}
+	return out
+}
+
+func samplesNs(samples []Sample) []float64 {
+	out := make([]float64, len(samples))
+	for i, s := range samples {
+		out[i] = s.Ns
 	}
 	return out
 }

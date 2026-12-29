@@ -60,7 +60,7 @@ func TestScanRepoMultiModuleAndNoBenchmarks(t *testing.T) {
 	if !repoHasBenchmarks(mods) {
 		t.Fatal("expected a benchmark")
 	}
-	text := FormatScan(mods)
+	text := FormatScan(root, mods)
 	if !containsLine(text, "bench\tsvc\tsvc\texample.com/svc") {
 		t.Fatalf("scan output missing bench line:\n%s", text)
 	}

@@ -49,7 +49,7 @@ func cmdScan(args []string) error {
 		fmt.Println("none")
 		return nil
 	}
-	fmt.Print(FormatScan(mods))
+	fmt.Print(FormatScan(*root, mods))
 	return nil
 }
 
@@ -94,6 +94,19 @@ func cmdReport(args []string) (int, error) {
 	bytesPct := fs.String("bytes-pct", "10", "B/op percent threshold")
 	bytesMin := fs.String("bytes-min", "64", "B/op minimum absolute rise")
 	leakSlack := fs.String("leak-slack", "0", "allowed extra leftover goroutines")
+	jsonPath := fs.String("json", "", "write schema 1 JSON report")
+	htmlPath := fs.String("html", "", "write a single-file HTML report")
+	baseSHA := fs.String("base-sha", "", "base revision")
+	headSHA := fs.String("head-sha", "", "head revision")
+	goVersion := fs.String("go-version", "", "go version string")
+	count := fs.Int("count", 5, "benchmark count")
+	benchtime := fs.String("benchtime", "", "benchmark time")
+	repoURL := fs.String("repo-url", "", "repository URL for file links")
+	workspace := fs.String("workspace", "", "go.work or empty")
+	profileDir := fs.String("profiles", "", "directory for optional allocation profiles")
+	baseRoot := fs.String("base-root", "", "base checkout used only for optional profiles")
+	skipped := fs.Bool("skipped", false, "write a skipped report and exit 0")
+	skipReason := fs.String("skip-reason", "", "why the check skipped")
 	if err := fs.Parse(args); err != nil {
 		return 2, err
 	}
@@ -148,9 +161,49 @@ func cmdReport(args []string) (int, error) {
 		}
 	}
 
+	meta := ReportMeta{
+		BaseSHA:    *baseSHA,
+		HeadSHA:    *headSHA,
+		GoVersion:  *goVersion,
+		Count:      *count,
+		Benchtime:  *benchtime,
+		RepoURL:    *repoURL,
+		Workspace:  *workspace,
+		ProfileDir: *profileDir,
+		BaseRoot:   *baseRoot,
+		Skipped:    *skipped,
+		SkipReason: *skipReason,
+	}
+	if *skipped {
+		doc, _, err := BuildDocument(in, meta)
+		if err != nil {
+			return 2, err
+		}
+		if err := writeJSON(*jsonPath, doc); err != nil {
+			return 2, err
+		}
+		if err := writeHTML(*htmlPath, doc); err != nil {
+			return 2, err
+		}
+		fmt.Println("Skipped")
+		return 0, nil
+	}
+
 	failed, err := WriteReport(os.Stdout, in)
 	if err != nil {
 		return 2, err
+	}
+	if *jsonPath != "" || *htmlPath != "" {
+		doc, _, err := BuildDocument(in, meta)
+		if err != nil {
+			return 2, err
+		}
+		if err := writeJSON(*jsonPath, doc); err != nil {
+			return 2, err
+		}
+		if err := writeHTML(*htmlPath, doc); err != nil {
+			return 2, err
+		}
 	}
 	if failed {
 		return 1, nil

@@ -44,6 +44,7 @@ type BenchCompare struct {
 	Line    int
 	Allocs  MetricChange
 	Bytes   MetricChange
+	Ns      MetricChange
 	Status  string // compared, added, removed, missing-head
 }
 
@@ -119,6 +120,9 @@ func CompareRuns(base, head []BenchRun, th Thresholds) []BenchCompare {
 					median(samplesBytes(b.Samples)),
 					median(samplesBytes(h.Samples)),
 					th.BytesPct, th.BytesMinAbs),
+				Ns: displayMetric("ns/op",
+					median(samplesNs(b.Samples)),
+					median(samplesNs(h.Samples))),
 			}
 			out = append(out, cmp)
 		case hok:
@@ -128,6 +132,7 @@ func CompareRuns(base, head []BenchRun, th Thresholds) []BenchCompare {
 				Status:  "added",
 				Allocs:  MetricChange{Metric: "allocs/op", Head: median(samplesAllocs(h.Samples))},
 				Bytes:   MetricChange{Metric: "B/op", Head: median(samplesBytes(h.Samples))},
+				Ns:      MetricChange{Metric: "ns/op", Head: median(samplesNs(h.Samples))},
 			})
 		default:
 			out = append(out, BenchCompare{
@@ -136,10 +141,27 @@ func CompareRuns(base, head []BenchRun, th Thresholds) []BenchCompare {
 				Status:  "removed",
 				Allocs:  MetricChange{Metric: "allocs/op", Base: median(samplesAllocs(b.Samples))},
 				Bytes:   MetricChange{Metric: "B/op", Base: median(samplesBytes(b.Samples))},
+				Ns:      MetricChange{Metric: "ns/op", Base: median(samplesNs(b.Samples))},
 			})
 		}
 	}
 	return out
+}
+
+// displayMetric records a change without ever marking it failed.
+// AllocWatch shows ns/op and does not gate on timing.
+func displayMetric(metric string, base, head float64) MetricChange {
+	ch := MetricChange{
+		Metric: metric,
+		Base:   base,
+		Head:   head,
+		Delta:  head - base,
+	}
+	if base > 0 {
+		ch.Pct = (ch.Delta / base) * 100
+		ch.PctKnown = true
+	}
+	return ch
 }
 
 func formatNumber(v float64) string {

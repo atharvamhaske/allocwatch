@@ -229,8 +229,11 @@ func fileExists(path string) bool {
 // module <dir> <vendor:0|1>
 // bench <moduleDir> <pkgDir> <importPath>
 // leak <moduleDir> <pkgDir> <importPath> <pkgName> <hasTestMain:0|1>
-func FormatScan(mods []Module) string {
+func FormatScan(root string, mods []Module) string {
 	var b strings.Builder
+	if fileExists(filepath.Join(root, "go.work")) {
+		b.WriteString("workspace\tgo.work\n")
+	}
 	for _, m := range mods {
 		vendor := 0
 		if m.Vendor {

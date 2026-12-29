@@ -43,6 +43,22 @@ allocs_min=${ALLOCWATCH_ALLOCS_MIN:-1}
 bytes_pct=${ALLOCWATCH_BYTES_PCT:-10}
 bytes_min=${ALLOCWATCH_BYTES_MIN:-64}
 leak_slack=${ALLOCWATCH_GOROUTINE_SLACK:-0}
+out_dir=${ALLOCWATCH_OUT:-$tmpdir/allocwatch-report}
+repo_url=${ALLOCWATCH_REPO_URL:-}
+
+case "$out_dir" in
+  /|/var|/usr|/home|/root|"") die "ALLOCWATCH_OUT is not a safe output directory" ;;
+esac
+if [ -n "$repo_url" ]; then
+  case "$repo_url" in
+    https://*) ;;
+    *) die "ALLOCWATCH_REPO_URL must be an https URL" ;;
+  esac
+  case "$repo_url" in
+    *[[:space:]]*|*\'*|*\"*|*\$*|*\`*|*..*) die "ALLOCWATCH_REPO_URL contains unsafe characters" ;;
+  esac
+fi
+mkdir -p "$out_dir"
 
 case "$count" in
   ''|*[!0-9]*) die "ALLOCWATCH_COUNT must be a positive integer" ;;
@@ -79,8 +95,18 @@ echo "AllocWatch: building comparer"
 
 scan_file="$work/head.scan"
 "$bin" scan -root "$root" > "$scan_file"
+head_sha=$(git rev-parse HEAD)
+go_version=$(go env GOVERSION)
+workspace=""
+if [ -f "$root/go.work" ]; then
+  workspace="go.work"
+fi
+
 if grep -qx 'none' "$scan_file"; then
-  echo "Skipped"
+  "$bin" report -skipped -skip-reason "No Go benchmarks found." \
+    -json "$out_dir/report.json" -html "$out_dir/report.html" \
+    -base-sha "$base_rev" -head-sha "$head_sha" -go-version "$go_version" \
+    -count "$count" -benchtime "$benchtime" -repo-url "$repo_url" -workspace "$workspace"
   echo "::sandbox-summary::"
   echo "### AllocWatch: Skipped"
   echo
@@ -135,13 +161,22 @@ mod_abs() {
   fi
 }
 
+gowork_for() {
+  local tree=$1
+  if [ -f "$tree/go.work" ]; then
+    echo "$tree/go.work"
+  else
+    echo off
+  fi
+}
+
 run_bench() {
   local tree=$1
   local mod=$2
   local pkg=$3
   local vendor=$4
   local out=$5
-  local absmod absdir arg
+  local absmod absdir arg err
   absmod=$(mod_abs "$tree" "$mod")
   absdir="$tree/$pkg"
   if [ "$pkg" = "." ]; then
@@ -151,16 +186,25 @@ run_bench() {
     return 0
   fi
   arg=$(pkg_arg "$mod" "$pkg")
+  err="$work/bench.err"
   echo "benchmark $pkg in $tree"
-  (
+  if ! (
     cd "$absmod"
+    export GOWORK
+    GOWORK=$(gowork_for "$tree")
     if [ "$vendor" = "1" ]; then
       GOFLAGS=-mod=vendor
       export GOFLAGS
     fi
     # -run=^$ skips tests so the bench output stays about allocations.
     go test -bench=. -benchmem -count="$count" -benchtime="$benchtime" -run='^$' -timeout 15m "$arg"
-  ) >> "$out"
+  ) >> "$out" 2> "$err"; then
+    cat "$err" >&2
+    if grep -Eiq 'cgo|gcc' "$err" && ! command -v gcc >/dev/null 2>&1; then
+      die "package $pkg needs cgo, and gcc is not installed. Add build-base to the check packages."
+    fi
+    die "benchmark failed for $pkg"
+  fi
 }
 
 run_leak() {
@@ -202,6 +246,8 @@ run_leak() {
   echo "leak check $pkg in $tree"
   (
     cd "$absmod"
+    export GOWORK
+    GOWORK=$(gowork_for "$tree")
     if [ "$vendor" = "1" ]; then
       GOFLAGS=-mod=vendor
       export GOFLAGS
@@ -298,8 +344,23 @@ set +e
   -allocs-min "$allocs_min" \
   -bytes-pct "$bytes_pct" \
   -bytes-min "$bytes_min" \
-  -leak-slack "$leak_slack"
+  -leak-slack "$leak_slack" \
+  -json "$out_dir/report.json" \
+  -html "$out_dir/report.html" \
+  -base-sha "$base_rev" \
+  -head-sha "$head_sha" \
+  -go-version "$go_version" \
+  -count "$count" \
+  -benchtime "$benchtime" \
+  -repo-url "$repo_url" \
+  -workspace "$workspace" \
+  -profiles "$out_dir/profiles" \
+  -base-root "$base_tree"
 rc=$?
+set -e
+echo "AllocWatch: wrote $out_dir/report.json and $out_dir/report.html"
+set +e
+# rc is already captured. The echo above must not hide a comparer error.
 set -e
 if [ "$rc" -eq 0 ]; then
   exit 0
@@ -308,3 +369,4 @@ if [ "$rc" -eq 1 ]; then
   exit 1
 fi
 die "comparer failed with exit $rc"
+
