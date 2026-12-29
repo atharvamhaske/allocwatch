@@ -34,7 +34,7 @@ function Failure({ error, retry }: { error: Error; retry: () => void }) {
       >
         <p>
           This page is running without one. Report files still open here, because that part needs no server. To keep
-          every run, start the server from the repository and open the address it prints.
+          every run, start the server from the repository, then open http://127.0.0.1:8080.
         </p>
         <Command className="mt-5" title="Start the server" text="docker compose up --build" />
       </Notice>
@@ -150,13 +150,17 @@ export function RepoPage({ repo }: { repo: string }) {
       <Page back={back} title={<RepoName repo={repo} />}>
         <Notice title="Waiting for the first run">
           <p>
-            The check uploads when it has both variables. Without them it runs the same way and keeps the report to
-            itself.
+            Send one from your machine to see it here. On Chainguard Checks the token belongs in a stored secret, and the
+            README shows how.
           </p>
           <Command
             className="mt-5"
-            title="Set these for the check"
-            text={"ALLOCWATCH_SERVER_URL=https://allocwatch.example.com\nALLOCWATCH_TOKEN=awt_..."}
+            title="In the repository you want to check"
+            text={[
+              `export ALLOCWATCH_SERVER_URL=${window.location.origin}`,
+              "export ALLOCWATCH_TOKEN=awt_...",
+              "CHAINGUARD_BASE_REVISION=$(git rev-parse HEAD^) bash allocwatch/run.sh",
+            ].join("\n")}
           />
         </Notice>
       </Page>
