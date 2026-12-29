@@ -318,7 +318,7 @@ const questions = [
   },
   {
     q: "Does moving code make an old finding new?",
-    a: "No. Findings match on the analyzer, rule, file, and message. The line number is only for display.",
+    a: "No. go vet and staticcheck findings match on the rule, file, and message, never the line. A vulnerability matches on its ID.",
   },
   {
     q: "Can I change the 10% gates?",
