@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "tool": "allocwatch",
+  "verdict": "skipped",
+  "generatedAt": "2026-12-29T12:42:38Z",
+  "meta": {
+    "baseSha": "0e00034690485ac3ff9433f711487927bea4a21c",
+    "headSha": "22798e56a1c921746f7f439951ae083825931520",
+    "goVersion": "go1.26.0",
+    "count": 5,
+    "benchtime": "200ms",
+    "repoUrl": "",
+    "workspace": ""
+  },
+  "thresholds": {
+    "allocsPct": 10,
+    "allocsMin": 1,
+    "bytesPct": 10,
+    "bytesMin": 64,
+    "goroutineSlack": 0
+  },
+  "benchmarks": [],
+  "leaks": [],
+  "skipped": [
+    {
+      "package": "",
+      "reason": "No Go benchmarks found."
+    }
+  ],
+  "hints": [
+    "Add a Go benchmark if you want AllocWatch to compare allocations on the next pull request."
+  ],
+  "gofunc": {
+    "available": false,
+    "labUrl": "https://gofunc.xyz/lab",
+    "steps": []
+  }
+}

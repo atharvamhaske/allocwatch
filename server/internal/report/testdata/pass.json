@@ -1,0 +1,77 @@
+{
+  "schema": 1,
+  "tool": "allocwatch",
+  "verdict": "pass",
+  "generatedAt": "2026-12-29T12:42:37Z",
+  "meta": {
+    "baseSha": "9c17ee923e3a2174addbd0daa03860ba68fa1de7",
+    "headSha": "0e00034690485ac3ff9433f711487927bea4a21c",
+    "goVersion": "go1.26.0",
+    "count": 5,
+    "benchtime": "200ms",
+    "repoUrl": "",
+    "workspace": ""
+  },
+  "thresholds": {
+    "allocsPct": 10,
+    "allocsMin": 1,
+    "bytesPct": 10,
+    "bytesMin": 64,
+    "goroutineSlack": 0
+  },
+  "benchmarks": [
+    {
+      "package": "allocwatch/demo",
+      "name": "BenchmarkEncode",
+      "dir": "demo",
+      "file": "demo/handler_test.go",
+      "line": 21,
+      "status": "compared",
+      "verdict": "ok",
+      "allocs": {
+        "base": 9,
+        "head": 9,
+        "delta": 0,
+        "pct": 0,
+        "failed": false
+      },
+      "bytes": {
+        "base": 1008,
+        "head": 1008,
+        "delta": 0,
+        "pct": 0,
+        "failed": false
+      },
+      "ns": {
+        "base": 866,
+        "head": 917.9,
+        "delta": 51.89999999999998,
+        "pct": 5.993071593533485,
+        "failed": false
+      }
+    }
+  ],
+  "leaks": [
+    {
+      "package": "allocwatch/demo",
+      "dir": "demo",
+      "file": "",
+      "line": 0,
+      "baseDelta": 0,
+      "headDelta": 0,
+      "baseStatus": "measured",
+      "headStatus": "measured",
+      "verdict": "ok",
+      "reason": ""
+    }
+  ],
+  "skipped": [],
+  "hints": [
+    "No benchmark rose past the allocation threshold, and no new goroutine leak was found."
+  ],
+  "gofunc": {
+    "available": false,
+    "labUrl": "https://gofunc.xyz/lab",
+    "steps": []
+  }
+}

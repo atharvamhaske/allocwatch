@@ -1,0 +1,142 @@
+{
+  "schema": 1,
+  "tool": "allocwatch",
+  "verdict": "fail",
+  "generatedAt": "2026-12-29T12:37:26Z",
+  "meta": {
+    "baseSha": "9c17ee923e3a2174addbd0daa03860ba68fa1de7",
+    "headSha": "548500b163d19e33092d85000f96847d293fcb6a",
+    "goVersion": "go1.26.0",
+    "count": 5,
+    "benchtime": "200ms",
+    "repoUrl": "",
+    "workspace": ""
+  },
+  "thresholds": {
+    "allocsPct": 10,
+    "allocsMin": 1,
+    "bytesPct": 10,
+    "bytesMin": 64,
+    "goroutineSlack": 0
+  },
+  "benchmarks": [
+    {
+      "package": "allocwatch/demo",
+      "name": "BenchmarkEncode",
+      "dir": "demo",
+      "file": "demo/handler_test.go",
+      "line": 21,
+      "status": "compared",
+      "verdict": "regressed",
+      "allocs": {
+        "base": 9,
+        "head": 15,
+        "delta": 6,
+        "pct": 66.66666666666666,
+        "failed": true
+      },
+      "bytes": {
+        "base": 1008,
+        "head": 1680,
+        "delta": 672,
+        "pct": 66.66666666666666,
+        "failed": true
+      },
+      "ns": {
+        "base": 966.8,
+        "head": 5634,
+        "delta": 4667.2,
+        "pct": 482.74720728175424,
+        "failed": false
+      },
+      "sites": [
+        {
+          "function": "allocwatch/demo.Encode",
+          "allocs": 3
+        },
+        {
+          "function": "runtime.mallocgc",
+          "allocs": 1
+        },
+        {
+          "function": "encoding/json.Marshal",
+          "allocs": 1
+        },
+        {
+          "function": "fmt.Sprintf",
+          "allocs": 1
+        }
+      ],
+      "reproduce": "cd demo \u0026\u0026 go test '-run=^$' '-bench=^BenchmarkEncode$' -count=1 -benchtime=1000x -memprofilerate=1 -memprofile=alloc.pprof ."
+    }
+  ],
+  "leaks": [
+    {
+      "package": "allocwatch/demo",
+      "dir": "demo",
+      "file": "demo/handler.go",
+      "line": 22,
+      "baseDelta": 0,
+      "headDelta": 1,
+      "baseStatus": "measured",
+      "headStatus": "measured",
+      "verdict": "leaked",
+      "reason": ""
+    }
+  ],
+  "skipped": [],
+  "hints": [
+    "Open the listed benchmark and look for new allocations on that path.",
+    "Common causes are fmt.Sprintf, extra slice or string copies, a dropped sync.Pool, or a bytes and string conversion inside a loop.",
+    "For a goroutine leak, close servers and channels, and wait for every goroutine the test starts.",
+    "ns/op is shown for context. AllocWatch does not fail a pull request because a benchmark got slower."
+  ],
+  "gofunc": {
+    "available": false,
+    "labUrl": "https://gofunc.xyz/lab",
+    "steps": [
+      {
+        "title": "Inspect head allocations for BenchmarkEncode",
+        "cli": "gofunc inspect /var/tmp/allocwatch-report/profiles/demo-BenchmarkEncode.head.alloc.pprof",
+        "mcp": {
+          "arguments": {
+            "path": "/var/tmp/allocwatch-report/profiles/demo-BenchmarkEncode.head.alloc.pprof"
+          },
+          "tool": "inspect"
+        },
+        "file": "/var/tmp/allocwatch-report/profiles/demo-BenchmarkEncode.head.alloc.pprof",
+        "openUrl": "https://gofunc.xyz/lab/profiles"
+      },
+      {
+        "title": "Compare with base for BenchmarkEncode",
+        "cli": "gofunc inspect /var/tmp/allocwatch-report/profiles/demo-BenchmarkEncode.base.alloc.pprof",
+        "mcp": {
+          "arguments": {
+            "path": "/var/tmp/allocwatch-report/profiles/demo-BenchmarkEncode.base.alloc.pprof"
+          },
+          "tool": "inspect"
+        },
+        "file": "/var/tmp/allocwatch-report/profiles/demo-BenchmarkEncode.base.alloc.pprof",
+        "openUrl": "https://gofunc.xyz/lab/profiles"
+      },
+      {
+        "title": "Trace the tests in allocwatch/demo",
+        "cli": "gofunc trace -dir /tmp/allocwatch/demo -- go test .",
+        "mcp": {
+          "arguments": {
+            "command": [
+              "go",
+              "test",
+              "."
+            ],
+            "dir": "/tmp/allocwatch/demo",
+            "mode": "trace"
+          },
+          "tool": "run"
+        },
+        "openUrl": "https://gofunc.xyz/lab/timeline",
+        "note": "The trace lists goroutines that are still waiting when the tests end, with the line they stopped at."
+      }
+    ]
+  }
+}
