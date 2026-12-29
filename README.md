@@ -49,7 +49,7 @@ The defaults need no edits. These are the variables in `.chainguard/ci.yaml` if 
 | `ALLOCWATCH_GOROUTINE_SLACK` | `0` | Extra leftover goroutines to allow. |
 | `ALLOCWATCH_VET` | `1` | Run `go vet`. Set `0` to skip. |
 | `ALLOCWATCH_STATICCHECK` | `1` | Run staticcheck 2026.2.2 (`v0.8.2`). Set `0` to skip. |
-| `ALLOCWATCH_GOVULNCHECK` | `1` | Run govulncheck `v1.11.0` and keep reachable vulnerabilities only. Set `0` to skip. |
+| `ALLOCWATCH_GOVULNCHECK` | `1` | Run govulncheck `v1.11.0` and keep reachable vulnerabilities only. One that base already reaches does not fail, even from a new function. Set `0` to skip. |
 | `ALLOCWATCH_TIDY` | `1` | Fail when `go mod tidy` would change `go.mod` or `go.sum` and base was tidy. Set `0` to skip. |
 | `ALLOCWATCH_RACE` | `1` | Run `go test -race`. Needs a C compiler. A race that only head shows is looked for on base up to three times. Set `0` to skip. |
 | `ALLOCWATCH_STATIC_BUDGET` | `8m` | Time allowed for the static analysis stage. |

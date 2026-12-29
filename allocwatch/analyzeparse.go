@@ -171,6 +171,7 @@ func parseGovulncheckJSON(root, module string, raw []byte) ([]Finding, error) {
 			Rule:     rule,
 			Message:  text,
 			URL:      "https://pkg.go.dev/vuln/" + rule,
+			Match:    []string{"govulncheck " + module + " " + rule},
 		})
 	}
 	return findings, cut
@@ -273,7 +274,7 @@ func parseRaceOutput(root, module, pkg string, raw []byte) []Finding {
 			Rule:     "data-race",
 			Message:  msg,
 			URL:      "https://go.dev/doc/articles/race_detector",
-			Sites:    sites,
+			Match:    sites,
 		})
 	}
 	return out

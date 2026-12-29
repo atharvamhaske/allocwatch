@@ -98,7 +98,7 @@ Goroutine 9 (running) created at:
 
 func TestRaceIsMatchedByEitherSite(t *testing.T) {
 	base := parseRaceOutput("/tmp/repo", ".", "example.com/demo", []byte(raceReadPut))
-	if len(base) != 1 || strings.Join(base[0].Sites, "|") != "store.go example.com/demo.(*Store).Len|store.go example.com/demo.(*Store).Put" {
+	if len(base) != 1 || strings.Join(base[0].Match, "|") != "store.go example.com/demo.(*Store).Len|store.go example.com/demo.(*Store).Put" {
 		t.Fatalf("sites %+v", base)
 	}
 
@@ -129,8 +129,32 @@ Write at 0x00c000109020 by goroutine 8:
 Previous write at 0x00c000109020 by main goroutine:
   [failed to restore the stack]
 `))
-	if len(rows) != 1 || rows[0].File != "demo/store.go" || rows[0].Line != 8 || len(rows[0].Sites) != 1 {
+	if len(rows) != 1 || rows[0].File != "demo/store.go" || rows[0].Line != 8 || len(rows[0].Match) != 1 {
 		t.Fatalf("race %+v", rows)
+	}
+}
+
+func TestVulnerabilityIsMatchedByModuleAndID(t *testing.T) {
+	calls := func(module, id string, callers ...string) []Finding {
+		var raw strings.Builder
+		for _, fn := range callers {
+			raw.WriteString(`{"finding":{"osv":"` + id + `","trace":[{"function":"Parse"},{"package":"example.com/demo","function":"` + fn + `","position":{"filename":"/tmp/repo/` + module + `/` + fn + `.go","line":9}}]}}`)
+		}
+		rows, err := parseGovulncheckJSON("/tmp/repo", module, []byte(raw.String()))
+		if err != nil || len(rows) != len(callers) {
+			t.Fatalf("rows %+v err %v", rows, err)
+		}
+		return rows
+	}
+	base := calls("demo", "GO-2021-0113", "Name")
+	if got := DiffFindings(base, calls("demo", "GO-2021-0113", "Name", "Other", "Third")); len(newFindings(got)) != 0 {
+		t.Fatalf("base already reaches it, so more callers must not fail: %+v", got)
+	}
+	if got := DiffFindings(base, calls("demo", "GO-2026-7052", "Name")); len(newFindings(got)) != 1 {
+		t.Fatalf("a different vulnerability is new: %+v", got)
+	}
+	if got := DiffFindings(base, calls("api", "GO-2021-0113", "Name")); len(newFindings(got)) != 1 {
+		t.Fatalf("another module reaching it is new: %+v", got)
 	}
 }
 

@@ -27,9 +27,10 @@ type Finding struct {
 	URL      string `json:"url"`
 	Status   string `json:"status"`
 	Key      string `json:"-"`
-	// Sites are the two places a data race touches. They replace the key,
-	// because the detector does not report the same pair on every run.
-	Sites []string `json:"-"`
+	// Match replaces the key for a tool that can report one problem in many
+	// ways. Base has the finding when it has any of these names. A race is
+	// named by its two sites, and a vulnerability by its module and ID.
+	Match []string `json:"-"`
 }
 
 var (
@@ -89,15 +90,16 @@ func cleanRel(file string) string {
 }
 
 // DiffFindings marks each head finding as new or existing. A finding is
-// existing when the same stable key was already present on base. A race is
-// existing when base has a race at either of its two sites.
+// existing when the same stable key was already present on base, or when base
+// has any of its Match names. Keys are counted, so a second copy of an old
+// finding is new. Match names are not.
 func DiffFindings(base, head []Finding) []Finding {
 	seen := map[string]int{}
-	racy := map[string]bool{}
+	named := map[string]bool{}
 	for _, f := range base {
 		seen[f.stableKey()]++
-		for _, site := range f.Sites {
-			racy[site] = true
+		for _, name := range f.Match {
+			named[name] = true
 		}
 	}
 	out := make([]Finding, 0, len(head))
@@ -105,9 +107,9 @@ func DiffFindings(base, head []Finding) []Finding {
 		f = sanitizeFinding(f)
 		key := f.stableKey()
 		f.Status = "new"
-		if len(f.Sites) > 0 {
-			for _, site := range f.Sites {
-				if racy[site] {
+		if len(f.Match) > 0 {
+			for _, name := range f.Match {
+				if named[name] {
 					f.Status = "existing"
 				}
 			}

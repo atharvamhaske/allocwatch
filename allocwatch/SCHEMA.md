@@ -54,9 +54,10 @@ Each finding has:
 
 The stable key is the analyzer, the rule, the file, and the message with line numbers and addresses removed. A finding that only moved keeps `existing` and does not fail the check. Only `new` findings fail.
 
-Two analyzers are matched differently:
+Three analyzers are matched differently:
 
 - `race`: by the file and function of the two accesses. The race detector does not report the same pair on every run, so a race is `existing` when base has a race at either place. A second race inside a function that already races on base is therefore not reported as new.
+- `govulncheck`: by the module and the vulnerability ID. When base already reaches a vulnerability, another function that reaches it stays `existing`. One that base does not reach is `new`.
 - `tidy`: one finding per module. A module that base left untidy stays `existing` even when the pull request changes its requirements.
 
 A missing or broken analyzer is listed in `skipped` with a reason that starts with `Skipped:`. That never fails the check. If an analyzer did not finish on base, head findings that base might also have are left out of `findings`, and the reason says how many: `Skipped: vet: 2 findings not compared, because base did not finish: some packages did not compile`.
