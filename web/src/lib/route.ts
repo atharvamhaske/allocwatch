@@ -1,32 +1,33 @@
+/** A page inside history.html, taken from the part of the address after the hash. */
 export type Route =
-  | { page: "landing"; anchor: string }
-  | { page: "report"; sample: boolean }
   | { page: "history" }
   | { page: "repo"; repo: string }
   | { page: "run"; repo: string; id: number }
   | { page: "missing" };
 
 export function parseRoute(hash: string): Route {
-  if (!hash.startsWith("#/")) return { page: "landing", anchor: hash.slice(1) };
-  const [path, query = ""] = hash.slice(2).split("?");
+  if (!hash.startsWith("#/")) return { page: "history" };
   let parts: string[];
   try {
-    parts = path.split("/").filter(Boolean).map(decodeURIComponent);
+    parts = hash.slice(2).split("/").filter(Boolean).map(decodeURIComponent);
   } catch {
     return { page: "missing" };
   }
-  if (parts.length === 0) return { page: "landing", anchor: "" };
-  if (parts[0] === "report" && parts.length === 1) {
-    return { page: "report", sample: new URLSearchParams(query).has("sample") };
-  }
-  if (parts[0] === "history") {
-    if (parts.length === 1) return { page: "history" };
-    const repo = `${parts[1]}/${parts[2]}`;
-    if (parts.length === 3) return { page: "repo", repo };
-    const id = Number(parts[4]);
-    if (parts.length === 5 && parts[3] === "runs" && Number.isSafeInteger(id)) return { page: "run", repo, id };
-  }
+  if (parts.length === 0) return { page: "history" };
+  const repo = `${parts[0]}/${parts[1]}`;
+  if (parts.length === 2) return { page: "repo", repo };
+  const id = Number(parts[3]);
+  if (parts.length === 4 && parts[2] === "runs" && Number.isSafeInteger(id)) return { page: "run", repo, id };
   return { page: "missing" };
+}
+
+/** The current page for an address from before each page had its own file. */
+export function movedTo(hash: string): string | null {
+  const [path, query = ""] = hash.split("?");
+  if (path === "#/report") return new URLSearchParams(query).has("sample") ? "sample.html" : "report.html";
+  if (path === "#/history") return "history.html";
+  if (path.startsWith("#/history/")) return `history.html#${path.slice("#/history".length)}`;
+  return null;
 }
 
 function repoPath(repo: string): string {
@@ -34,7 +35,7 @@ function repoPath(repo: string): string {
 }
 
 export function repoHref(repo: string): string {
-  return `#/history/${repoPath(repo)}`;
+  return `#/${repoPath(repo)}`;
 }
 
 export function runHref(repo: string, id: number): string {

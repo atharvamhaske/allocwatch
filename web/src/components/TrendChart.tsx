@@ -1,3 +1,5 @@
+"use client";
+
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { formatNumber, shortSha } from "../lib/format";
 import { focusRing, link } from "../lib/styles";

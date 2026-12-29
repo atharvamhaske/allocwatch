@@ -1,9 +1,10 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { formatChange, formatNumber, formatTime, plural, shortSha } from "../lib/format";
+import { formatChange, formatNumber, plural, shortSha } from "../lib/format";
 import { headline, sourceHref, type BenchRow, type Metric, type Report } from "../lib/report";
 import { body, fieldVariants, focusRing, link, pageTitle } from "../lib/styles";
 import { cn } from "../lib/utils";
 import { Command } from "./Command";
+import { LocalTime } from "./LocalTime";
 import { MetricBars } from "./MetricBars";
 import { Section, VerdictLabel } from "./ui";
 
@@ -52,7 +53,7 @@ function Summary({ report }: { report: Report }) {
     ["allocs/op gate", `+${t.allocsPct}% and +${t.allocsMin}`],
     ["B/op gate", `+${t.bytesPct}% and +${t.bytesMin}`],
     ["Extra goroutines", `${t.goroutineSlack} allowed`],
-    ["Checked", <time key="time" dateTime={report.generatedAt}>{formatTime(report.generatedAt)}</time>],
+    ["Checked", <LocalTime key="time" iso={report.generatedAt} />],
   ];
   return (
     <section className="px-5 pb-10 pt-8 sm:px-11 sm:pb-[60px] sm:pt-10">

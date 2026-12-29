@@ -1,15 +1,78 @@
-import { useMemo, useState, type ReactNode } from "react";
-import { Button, ButtonLink } from "../components/button";
-import { Command } from "../components/Command";
-import { ReportBody } from "../components/ReportBody";
-import { TrendChart } from "../components/TrendChart";
-import { Loading, Notice, Section, VerdictLabel } from "../components/ui";
-import { getJSON, NoServerError, useRemote, type Benchmark, type Point, type Repo, type Run, type RunPage } from "../lib/api";
-import { formatTime, plural, shortSha } from "../lib/format";
-import { toReport, type Report } from "../lib/report";
-import { apiPath, repoHref, runHref } from "../lib/route";
-import { body, fieldVariants, focusRing, link, pageTitle } from "../lib/styles";
-import { cn } from "../lib/utils";
+"use client";
+
+import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Button, ButtonLink } from "../../components/button";
+import { Command } from "../../components/Command";
+import { Missing } from "../../components/Missing";
+import { ReportBody } from "../../components/ReportBody";
+import { TrendChart } from "../../components/TrendChart";
+import { Loading, Notice, Section, VerdictLabel } from "../../components/ui";
+import { getJSON, NoServerError, useRemote, type Benchmark, type Point, type Repo, type Run, type RunPage } from "../../lib/api";
+import { formatTime, plural, shortSha } from "../../lib/format";
+import { toReport, type Report } from "../../lib/report";
+import { apiPath, parseRoute, repoHref, runHref, type Route } from "../../lib/route";
+import { body, fieldVariants, focusRing, link, pageTitle } from "../../lib/styles";
+import { cn } from "../../lib/utils";
+
+function subscribe(onChange: () => void) {
+  window.addEventListener("hashchange", onChange);
+  return () => window.removeEventListener("hashchange", onChange);
+}
+
+/** Routes with the hash, because a static file cannot know the names of the repositories. */
+export function HistoryView() {
+  const hash = useSyncExternalStore(
+    subscribe,
+    () => window.location.hash,
+    () => null,
+  );
+  const first = useRef(true);
+  const route = hash === null ? null : parseRoute(hash);
+
+  useEffect(() => {
+    if (hash === null) return;
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    window.scrollTo(0, 0);
+    document.getElementById("main")?.focus({ preventScroll: true });
+  }, [hash]);
+
+  return (
+    <>
+      {/* Not in the page's metadata, because Next.js would put that title back over this one. */}
+      <title>{titleOf(route)}</title>
+      {route ? <Fragment key={hash}>{pageFor(route)}</Fragment> : null}
+    </>
+  );
+}
+
+function pageFor(route: Route) {
+  switch (route.page) {
+    case "history":
+      return <RepoList />;
+    case "repo":
+      return <RepoPage repo={route.repo} />;
+    case "run":
+      return <RunView repo={route.repo} id={route.id} />;
+    case "missing":
+      return <Missing />;
+  }
+}
+
+function titleOf(route: Route | null): string {
+  switch (route?.page) {
+    case "repo":
+      return `${route.repo} · AllocWatch`;
+    case "run":
+      return `Run ${route.id} · ${route.repo} · AllocWatch`;
+    case "missing":
+      return "Not found · AllocWatch";
+    default:
+      return "History · AllocWatch";
+  }
+}
 
 function Page({ back, title, intro, children }: { back?: ReactNode; title: ReactNode; intro?: ReactNode; children?: ReactNode }) {
   return (
@@ -28,7 +91,7 @@ function Failure({ error, retry }: { error: Error; retry: () => void }) {
       <Notice
         title="History needs the AllocWatch server"
         action={
-          <ButtonLink href="#/report" variant="secondary" size="sm">
+          <ButtonLink href="report.html" variant="secondary" size="sm">
             Open a report file instead
           </ButtonLink>
         }
@@ -55,7 +118,7 @@ function Failure({ error, retry }: { error: Error; retry: () => void }) {
   );
 }
 
-export function HistoryPage() {
+function RepoList() {
   const { data, error, retry } = useRemote<{ repos: Repo[] }>("repos");
   return (
     <Page title="Run history." intro="Every report the check uploaded, for each repository on this server.">
@@ -117,12 +180,12 @@ function RepoName({ repo }: { repo: string }) {
   );
 }
 
-export function RepoPage({ repo }: { repo: string }) {
+function RepoPage({ repo }: { repo: string }) {
   const runs = useRemote<RunPage>(apiPath(repo, "runs?limit=20"));
   const benches = useRemote<{ benchmarks: Benchmark[] }>(apiPath(repo, "benchmarks"));
   const error = runs.error ?? benches.error;
   const back = (
-    <a className={link} href="#/history">
+    <a className={link} href="#/">
       All repositories
     </a>
   );
@@ -311,7 +374,7 @@ function runNote(run: Run): string {
   return bad.join(", ") || plural(run.benchmarks, "benchmark");
 }
 
-export function RunDetailPage({ repo, id }: { repo: string; id: number }) {
+function RunView({ repo, id }: { repo: string; id: number }) {
   const { data, error, retry } = useRemote<Run & { report: unknown }>(apiPath(repo, `runs/${id}`));
   const opened = useMemo((): { report?: Report; problem?: Error } => {
     if (!data) return {};

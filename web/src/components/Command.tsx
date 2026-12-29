@@ -1,3 +1,5 @@
+"use client";
+
 import { useEffect, useRef, useState } from "react";
 import { card } from "../lib/styles";
 import { cn } from "../lib/utils";

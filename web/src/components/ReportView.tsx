@@ -1,30 +1,16 @@
+"use client";
+
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Button } from "../components/button";
-import { ReportBody } from "../components/ReportBody";
-import { MAX_REPORT_BYTES, parseReport, toReport, type Report } from "../lib/report";
+import { Button, ButtonLink } from "./button";
+import { ReportBody } from "./ReportBody";
+import { MAX_REPORT_BYTES, parseReport, type Report } from "../lib/report";
 import { body, link, pageTitle } from "../lib/styles";
 import { cn } from "../lib/utils";
-import sample from "../sample-report.json";
 
 type Opened = { name: string; report: Report };
 
-const sampleFile = "sample-report.json";
-
-function openSample(): Opened {
-  return { name: sampleFile, report: toReport(sample) };
-}
-
-function downloadSample() {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(sample, null, 2)], { type: "application/json" }));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = sampleFile;
-  a.click();
-  URL.revokeObjectURL(url);
-}
-
-export function ReportView({ startWithSample }: { startWithSample: boolean }) {
-  const [opened, setOpened] = useState<Opened | null>(() => (startWithSample ? openSample() : null));
+export function ReportView({ initial = null }: { initial?: Opened | null }) {
+  const [opened, setOpened] = useState(initial);
   const [error, setError] = useState("");
   const [dragging, setDragging] = useState(false);
   const input = useRef<HTMLInputElement>(null);
@@ -144,16 +130,12 @@ export function ReportView({ startWithSample }: { startWithSample: boolean }) {
         </p>
         <div className="mt-6 grid gap-3 sm:flex sm:items-center">
           <Button onClick={choose}>Choose a report</Button>
-          <Button variant="secondary" onClick={() => show(openSample())}>
+          <ButtonLink variant="secondary" href="sample.html">
             Open the sample
-          </Button>
-          <button
-            type="button"
-            onClick={downloadSample}
-            className={cn(link, "min-h-10 text-[13px] sm:ml-2")}
-          >
+          </ButtonLink>
+          <a href="sample-report.json" download className={cn(link, "py-2.5 text-center text-[13px] sm:ml-2")}>
             Download the sample
-          </button>
+          </a>
         </div>
         {error ? <Problem className="mt-6">{error}</Problem> : null}
       </div>

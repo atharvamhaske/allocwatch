@@ -1,15 +1,15 @@
 const shade = (percent) => `color-mix(in srgb, var(--ink) ${percent}%, transparent)`;
 
 /** @type {import('tailwindcss').Config} */
-export default {
-  content: ["./index.html", "./src/**/*.{ts,tsx}"],
+const config = {
+  content: ["./src/**/*.{ts,tsx}"],
   future: {
     hoverOnlyWhenSupported: true,
   },
   theme: {
     extend: {
       colors: {
-        // The values are the CSS variables in src/index.css.
+        // The values are the CSS variables in src/app/globals.css.
         canvas: "var(--canvas)",
         paper: "var(--paper)",
         ink: "var(--ink)",
@@ -44,13 +44,13 @@ export default {
         ].join(", "),
       },
       fontFamily: {
-        sans: ["Inter", "system-ui", "sans-serif"],
+        sans: ["var(--font-inter)", "system-ui", "sans-serif"],
         // Ligatures would join "--" and "->" in the commands people copy.
         mono: [
-          ["JetBrains Mono", "ui-monospace", "monospace"],
+          ["var(--font-jetbrains-mono)", "ui-monospace", "monospace"],
           { fontFeatureSettings: '"liga" 0, "calt" 0' },
         ],
-        display: ["Geist Mono", "ui-monospace", "monospace"],
+        display: ["var(--font-geist-mono)", "ui-monospace", "monospace"],
       },
       transitionTimingFunction: {
         out: "cubic-bezier(0.23, 1, 0.32, 1)",
@@ -74,3 +74,5 @@ export default {
   },
   plugins: [],
 };
+
+export default config;

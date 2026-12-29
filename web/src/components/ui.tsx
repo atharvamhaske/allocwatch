@@ -12,27 +12,27 @@ export function Wordmark({ className }: { className?: string }) {
   );
 }
 
-export function Shell({ current, children }: { current: string; children: ReactNode }) {
+export function Shell({ current, children }: { current?: "report" | "history"; children: ReactNode }) {
   return (
     <div className="min-h-screen px-3 sm:px-8">
       <SkipLink />
       <div className="mx-auto flex min-h-screen max-w-[800px] flex-col border-x border-line">
         <header className="flex h-16 shrink-0 items-center justify-between border-b border-line px-5 sm:h-[72px] sm:px-11">
-          <a href="#/" aria-label="AllocWatch home" className={cn(link, "hover:no-underline")}>
+          <a href="./" aria-label="AllocWatch home" className={cn(link, "hover:no-underline")}>
             <Wordmark className="text-[15px] tracking-[-0.4px]" />
           </a>
           <nav aria-label="Main" className="flex items-center gap-4 text-[13px] sm:gap-5">
-            <a href="#how" className={cn(link, "hidden sm:inline")}>
+            <a href="./#how" className={cn(link, "hidden sm:inline")}>
               How it works
             </a>
             <a
-              href="#/history"
+              href="history.html"
               aria-current={current === "history" ? "page" : undefined}
               className={cn(link, "py-2", current === "history" && "text-accent")}
             >
               History
             </a>
-            <ButtonLink href="#/report" size="sm" aria-current={current === "report" ? "page" : undefined}>
+            <ButtonLink href="report.html" size="sm" aria-current={current === "report" ? "page" : undefined}>
               Open a report
             </ButtonLink>
           </nav>

@@ -1,15 +1,19 @@
+import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { Arrow, ButtonLink } from "../components/button";
 import { Command } from "../components/Command";
 import { MetricBars } from "../components/MetricBars";
+import { OldAddress } from "../components/OldAddress";
 import { TrendChart } from "../components/TrendChart";
-import { Section, VerdictLabel, Wordmark } from "../components/ui";
+import { Section, Shell, VerdictLabel, Wordmark } from "../components/ui";
 import { formatChange, formatNumber } from "../lib/format";
 import { toReport } from "../lib/report";
 import { body, card, h2, kicker, link, section } from "../lib/styles";
 import { cn } from "../lib/utils";
 import history from "../sample-history.json";
 import sampleJSON from "../sample-report.json";
+
+export const metadata: Metadata = { title: "AllocWatch: catch Go allocation regressions before merge" };
 
 // Both files are real output: one run of the check, and the server's answer for
 // eight runs on the demo handler.
@@ -20,9 +24,10 @@ const trend = history.points.map((p) => ({ runId: p.runId, headSha: p.headSha, v
 
 const enter = "animate-fade-up motion-reduce:animate-fade";
 
-export function Landing() {
+export default function LandingPage() {
   return (
-    <>
+    <Shell>
+      <OldAddress />
       <Hero />
       <How />
       <Install />
@@ -30,7 +35,7 @@ export function Landing() {
       <History />
       <Questions />
       <Footer />
-    </>
+    </Shell>
   );
 }
 
@@ -70,7 +75,7 @@ function Hero() {
             Add it to your repo
             <Arrow />
           </ButtonLink>
-          <ButtonLink href="#/report?sample=1" variant="secondary">
+          <ButtonLink href="sample.html" variant="secondary">
             See a failed report
           </ButtonLink>
         </div>
@@ -276,7 +281,7 @@ function History() {
       <Command className="mt-7" title="Start the server" text="docker compose up --build" />
       <p className={cn(body, "mt-5 text-[14px]")}>
         The upload is off until you set an address and a token.{" "}
-        <a className={cn(link, "underline")} href="#/history">
+        <a className={cn(link, "underline")} href="history.html">
           Open the history page
         </a>
       </p>
@@ -325,8 +330,8 @@ const footerLinks = [
     links: [
       ["How it works", "#how"],
       ["Install", "#install"],
-      ["Report", "#/report"],
-      ["History", "#/history"],
+      ["Report", "report.html"],
+      ["History", "history.html"],
     ],
   },
   {
