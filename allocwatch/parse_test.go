@@ -1,0 +1,107 @@
+package main
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestParseBenchOutputCountAndMedianInputs(t *testing.T) {
+	in := `
+goos: linux
+goarch: amd64
+pkg: example.com/demo
+cpu: fake
+BenchmarkEncode-8   	 1000000	      1100 ns/op	     240 B/op	       3 allocs/op
+BenchmarkEncode-8   	 1000000	      1200 ns/op	     256 B/op	       3 allocs/op
+BenchmarkEncode-8   	  900000	      1300 ns/op	     250 B/op	       4 allocs/op
+BenchmarkCopy-8     	  500000	      2000 ns/op	     8.50 MB/s	    1024 B/op	      12 allocs/op
+PASS
+ok  	example.com/demo	1.234s
+`
+	runs, err := ParseBenchOutput(strings.NewReader(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 2 {
+		t.Fatalf("got %d runs, want 2", len(runs))
+	}
+	if runs[0].Name != "BenchmarkEncode" || runs[0].Package != "example.com/demo" {
+		t.Fatalf("unexpected first run: %+v", runs[0])
+	}
+	if len(runs[0].Samples) != 3 {
+		t.Fatalf("got %d samples, want 3", len(runs[0].Samples))
+	}
+	if got := median(samplesAllocs(runs[0].Samples)); got != 3 {
+		t.Fatalf("median allocs = %v, want 3", got)
+	}
+	if got := median(samplesBytes(runs[0].Samples)); got != 250 {
+		t.Fatalf("median bytes = %v, want 250", got)
+	}
+	if runs[1].Name != "BenchmarkCopy" || runs[1].Samples[0].Allocs != 12 || runs[1].Samples[0].Bytes != 1024 {
+		t.Fatalf("unexpected second run: %+v", runs[1])
+	}
+}
+
+func TestParseSubBenchmarkAndEvenMedian(t *testing.T) {
+	in := `
+pkg: example.com/demo
+BenchmarkEncode/json-4   	 100	 10 ns/op	 80 B/op	 2 allocs/op
+BenchmarkEncode/json-4   	 100	 11 ns/op	 90 B/op	 4 allocs/op
+`
+	runs, err := ParseBenchOutput(strings.NewReader(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 1 || runs[0].Name != "BenchmarkEncode/json" {
+		t.Fatalf("got %+v", runs)
+	}
+	if got := median(samplesAllocs(runs[0].Samples)); got != 3 {
+		t.Fatalf("even median = %v, want 3", got)
+	}
+}
+
+func TestParseIgnoresLinesWithoutBenchmem(t *testing.T) {
+	in := `
+pkg: example.com/demo
+BenchmarkEncode-8   	 1000000	      1100 ns/op
+PASS
+`
+	runs, err := ParseBenchOutput(strings.NewReader(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 0 {
+		t.Fatalf("expected no parsed runs, got %+v", runs)
+	}
+}
+
+func TestParseRejectsBenchmarkBeforePackage(t *testing.T) {
+	in := "BenchmarkEncode-8   	 100	 10 ns/op	 80 B/op	 2 allocs/op\n"
+	_, err := ParseBenchOutput(strings.NewReader(in))
+	if err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+func TestStripCPUSuffix(t *testing.T) {
+	cases := map[string]string{
+		"BenchmarkEncode-8":       "BenchmarkEncode",
+		"BenchmarkEncode/json-16": "BenchmarkEncode/json",
+		"BenchmarkEncode":         "BenchmarkEncode",
+		"Benchmark-Foo-8":         "Benchmark-Foo",
+	}
+	for in, want := range cases {
+		if got := stripCPUSuffix(in); got != want {
+			t.Errorf("stripCPUSuffix(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestMedianEmptyAndSingle(t *testing.T) {
+	if median(nil) != 0 {
+		t.Fatal("empty median should be 0")
+	}
+	if median([]float64{7}) != 7 {
+		t.Fatal("single value median")
+	}
+}

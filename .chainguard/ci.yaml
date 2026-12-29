@@ -1,0 +1,31 @@
+# AllocWatch fails a pull request when Go benchmarks allocate more, use more
+# memory, or leave extra goroutines behind. Copy .chainguard/ and allocwatch/
+# into another repo. Checks does not allow the comparer files under .chainguard/.
+# This check blocks merge. Set advisory: true to report without blocking.
+version: 1
+environment:
+  packages: [bash, git, go]
+  vars:
+    TMPDIR: /var/tmp
+    GOTOOLCHAIN: local
+    ALLOCWATCH_COUNT: "5"
+    ALLOCWATCH_BENCHTIME: "200ms"
+    ALLOCWATCH_ALLOCS_PCT: "10"
+    ALLOCWATCH_ALLOCS_MIN: "1"
+    ALLOCWATCH_BYTES_PCT: "10"
+    ALLOCWATCH_BYTES_MIN: "64"
+    ALLOCWATCH_GOROUTINE_SLACK: "0"
+checks:
+  allocwatch:
+    description: >-
+      Runs Go benchmarks on the base commit and the pull request. Fails when
+      allocs/op or B/op rise past the configured threshold, or when tests leave
+      extra goroutines behind.
+    shell: bash
+    timeout: 30m
+    script: bash allocwatch/run.sh
+    network:
+      egress:
+        - proxy.golang.org
+        - sum.golang.org
+      policy: deny

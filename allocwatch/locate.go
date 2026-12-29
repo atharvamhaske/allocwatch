@@ -1,0 +1,201 @@
+package main
+
+import (
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// BenchLoc is the source position of a Benchmark function.
+type BenchLoc struct {
+	Package string
+	Name    string
+	File    string
+	Line    int
+}
+
+// FindBenchmarks walks root and returns every Benchmark function, with a
+// path relative to root. Directories named vendor, testdata, .git and
+// .chainguard and allocwatch are skipped.
+func FindBenchmarks(root string) ([]BenchLoc, error) {
+	root, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	var out []BenchLoc
+	err = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if skipDir(d.Name()) && path != root {
+				return filepath.SkipDir
+			}
+			if isToolDir(path) && path != root {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		locs, err := benchmarksInFile(root, path)
+		if err != nil {
+			return err
+		}
+		out = append(out, locs...)
+		return nil
+	})
+	return out, err
+}
+
+func skipDir(name string) bool {
+	switch name {
+	case ".git", "vendor", "testdata", "node_modules", ".chainguard":
+		return true
+	}
+	return strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")
+}
+
+// isToolDir skips the copied AllocWatch comparer so its own tests are not
+// treated as the repository under check.
+func isToolDir(path string) bool {
+	return fileExists(filepath.Join(path, "run.sh")) && fileExists(filepath.Join(path, "parse.go"))
+}
+
+func benchmarksInFile(root, path string) ([]BenchLoc, error) {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, path, nil, 0)
+	if err != nil {
+		// A broken test file should not crash location lookup. The later
+		// go test run will fail loudly if the package cannot build.
+		return nil, nil
+	}
+	pkgPath, err := packageImportPath(root, filepath.Dir(path))
+	if err != nil {
+		pkgPath = filepath.Dir(path)
+	}
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		rel = path
+	}
+	rel = filepath.ToSlash(rel)
+
+	var out []BenchLoc
+	for _, decl := range f.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Recv != nil || fn.Name == nil {
+			continue
+		}
+		if !strings.HasPrefix(fn.Name.Name, "Benchmark") {
+			continue
+		}
+		if !isBenchmarkFunc(fn) {
+			continue
+		}
+		pos := fset.Position(fn.Pos())
+		out = append(out, BenchLoc{
+			Package: pkgPath,
+			Name:    fn.Name.Name,
+			File:    rel,
+			Line:    pos.Line,
+		})
+	}
+	return out, nil
+}
+
+func isBenchmarkFunc(fn *ast.FuncDecl) bool {
+	if fn.Type == nil || fn.Type.Params == nil || len(fn.Type.Params.List) != 1 {
+		return false
+	}
+	return typeString(fn.Type.Params.List[0].Type) == "*testing.B" ||
+		typeString(fn.Type.Params.List[0].Type) == "*B"
+}
+
+func typeString(expr ast.Expr) string {
+	switch t := expr.(type) {
+	case *ast.StarExpr:
+		return "*" + typeString(t.X)
+	case *ast.Ident:
+		return t.Name
+	case *ast.SelectorExpr:
+		return typeString(t.X) + "." + t.Sel.Name
+	default:
+		return ""
+	}
+}
+
+func packageImportPath(root, dir string) (string, error) {
+	modRoot, modPath, err := nearestModule(root, dir)
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(modRoot, dir)
+	if err != nil {
+		return "", err
+	}
+	if rel == "." {
+		return modPath, nil
+	}
+	return modPath + "/" + filepath.ToSlash(rel), nil
+}
+
+func nearestModule(root, dir string) (string, string, error) {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return "", "", err
+	}
+	root, err = filepath.Abs(root)
+	if err != nil {
+		return "", "", err
+	}
+	for {
+		modFile := filepath.Join(dir, "go.mod")
+		if data, err := os.ReadFile(modFile); err == nil {
+			path := modulePathFromGoMod(string(data))
+			if path == "" {
+				return "", "", fmt.Errorf("no module path in %s", modFile)
+			}
+			return dir, path, nil
+		}
+		if dir == root {
+			break
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return "", "", fmt.Errorf("no go.mod above %s", dir)
+}
+
+func modulePathFromGoMod(text string) string {
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "module ") {
+			return strings.TrimSpace(strings.TrimPrefix(line, "module "))
+		}
+	}
+	return ""
+}
+
+func lookupLoc(locs []BenchLoc, pkg, name string) (BenchLoc, bool) {
+	want := parentBenchName(name)
+	for _, loc := range locs {
+		if loc.Package == pkg && loc.Name == want {
+			return loc, true
+		}
+	}
+	// Fall back to name only when the package path on base and head drifted.
+	for _, loc := range locs {
+		if loc.Name == want {
+			return loc, true
+		}
+	}
+	return BenchLoc{}, false
+}
