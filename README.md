@@ -2,7 +2,7 @@
 
 AllocWatch is a check for Go repositories, built to run on Chainguard® Checks. On every pull request it runs the repo's benchmarks on the base commit and on the pull request. It fails if `allocs/op` or `B/op` rise past a threshold, or if tests leave extra goroutines behind. It also runs static analysis on both commits and fails only on findings the pull request introduces. Allocations stay the headline.
 
-The check is named `allocwatch`. On a pull request it shows up as `presubmit / ci / allocwatch`.
+The check is named `allocwatch`. On a pull request it shows up as `presubmit / allocwatch / allocwatch`.
 
 This is an early prototype for the WeMakeDevs Checkmate hackathon.
 
@@ -29,7 +29,14 @@ Run this from a clone of AllocWatch:
 cp -r .chainguard allocwatch /path/to/your-repo/
 ```
 
-If your repo already has a `.chainguard/ci.yaml`, add the `allocwatch` check to it by hand instead. Chainguard Checks refuses other files under `.chainguard/`, so the runner lives next to that folder.
+Checks does not accept a `.chainguard/ci/` folder with checks in it next to a `.chainguard/ci.yaml`. If your repo already has that file, leave it alone and put the check beside it:
+
+```bash
+cp .chainguard/ci/allocwatch.yaml /path/to/your-repo/.chainguard/allocwatch.yaml
+cp -r allocwatch /path/to/your-repo/
+```
+
+The check has the same name both ways. The runner lives outside `.chainguard/` because Checks refuses files it does not know in there.
 
 Then check the config, and try it on your last commit:
 
@@ -38,7 +45,11 @@ chainctl checks validate .
 CHAINGUARD_BASE_REVISION=$(git rev-parse HEAD^) bash allocwatch/run.sh
 ```
 
-The defaults need no edits. These are the variables in `.chainguard/ci.yaml` if you want to change something:
+On a pull request, the check runs the copy of `allocwatch/` from the base commit. A pull request that changes `allocwatch/` is therefore measured with base's tool, and the change counts from the next pull request on. The one exception is the pull request that adds AllocWatch, because base has no copy yet.
+
+A pull request can still edit the check file and change what the check runs. Ask for a code owner review on `.chainguard/` and `allocwatch/`.
+
+The defaults need no edits. These are the variables in `.chainguard/ci/allocwatch.yaml` if you want to change something:
 
 | Variable | Default | What it sets |
 | --- | --- | --- |
@@ -60,6 +71,10 @@ The defaults need no edits. These are the variables in `.chainguard/ci.yaml` if 
 If an analyzer is missing or cannot run, the log prints a `Skipped:` line and the check does not fail for that reason. The same goes for base: if an analyzer runs out of time there, or base does not compile, its findings on head are counted as not compared and do not fail. Raise `ALLOCWATCH_STATIC_BUDGET` if you see that often.
 
 The check may reach `proxy.golang.org`, `sum.golang.org`, and `vuln.go.dev`. The first two fetch modules and the pinned analyzers. `vuln.go.dev` is the Go vulnerability database that govulncheck reads. A module with a `vendor/` directory builds from it. A fully vendored repo still needs `vuln.go.dev` unless govulncheck is turned off.
+
+### Caches
+
+The check names the `gobuild` and `gomod` caches, which save most of the build time on a second run. Checks leaves them empty until your default branch defines a [cache pool](https://www.chainguard.dev/docs/chainguard/checks/variations-services-caches#set-up-cache-pools) in `.chainguard/ci/identities.yaml`. Without one, the check works the same and builds from scratch.
 
 ## Sample output
 
@@ -130,11 +145,11 @@ If either variable is missing, the check does not upload and says nothing about 
 The default config allows only the three Go hosts, so uploads stay off until you do all of this:
 
 1. Serve AllocWatch over HTTPS on port 443, behind a proxy that ends TLS. The server itself speaks plain HTTP.
-2. Set `ALLOCWATCH_SERVER_URL` in `.chainguard/ci.yaml`.
+2. Set `ALLOCWATCH_SERVER_URL` in `.chainguard/ci/allocwatch.yaml`.
 3. Add your server's host to `network.egress` in the same file.
 4. Give the check the token as a [stored secret](https://www.chainguard.dev/docs/chainguard/checks/stored-secrets).
 
-Do not write the token in `ci.yaml`. With a stored secret it stays in your cloud's secret manager, and Checks adds it to the request outside the VM. `ALLOCWATCH_STORED_SECRET: "1"` tells AllocWatch to upload without a token of its own.
+Do not write the token in the check file. With a stored secret it stays in your cloud's secret manager, and Checks adds it to the request outside the VM. `ALLOCWATCH_STORED_SECRET: "1"` tells AllocWatch to upload without a token of its own.
 
 Put this in `.chainguard/ci/identities.yaml` and merge it first. The example uses Google Secret Manager. AWS and Azure work too.
 
@@ -154,7 +169,7 @@ identities:
   allocwatch-upload:
     description: Send AllocWatch reports to the history server.
     checks:
-      - ci.checks.allocwatch
+      - allocwatch.checks.allocwatch
     audiences:
       - https://iam.googleapis.com/projects/123456789012/locations/global/workloadIdentityPools/checks/providers/checks
     secrets: [allocwatch-upload]
@@ -164,7 +179,7 @@ identities:
         target_ref: refs/heads/main
 ```
 
-Then change these parts of `.chainguard/ci.yaml`:
+Then change these parts of `.chainguard/ci/allocwatch.yaml`:
 
 ```yaml
 environment:
@@ -292,7 +307,7 @@ and call `language.Parse` from `Encode`. govulncheck reports `GO-2021-0113`. Res
 - If benchmarks work on base and break on head, the check exits 2 and names the package. It writes no report unless there is something else to fail on, such as a compile error that `go vet` reports.
 - A package whose tests fail gets no leak check. The log says so.
 - History mixes runs from pull requests and from `main`, because the report has no branch.
-- cgo packages use the C compiler from `build-base` in `.chainguard/ci.yaml`. Without it they are skipped and named in the log.
+- cgo packages use the C compiler from `build-base` in the check file. Without it they are skipped and named in the log.
 - Private modules are outside the network allowlist.
 - `GOTOOLCHAIN=local` is set, so a `go.mod` that needs a newer Go than the VM has will fail.
 

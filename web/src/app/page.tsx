@@ -56,7 +56,7 @@ function Hero() {
     <section className={cn(openRunde.variable, "px-5 pb-10 pt-12 sm:px-11 sm:pb-[60px] sm:pt-16")}>
       <div className="text-center">
         <p className={cn("flex items-center justify-center gap-3 font-mono text-[12px] text-faint", enter)}>
-          presubmit / ci / allocwatch
+          presubmit / allocwatch / allocwatch
           <VerdictLabel verdict="fail" />
         </p>
         <h1
@@ -146,7 +146,7 @@ const steps = [
   ["Compare", "Fails on a rise past both gates below, an extra goroutine, or a finding that base does not have."],
 ];
 
-// The defaults from .chainguard/ci.yaml, applied to a few cases.
+// The defaults from .chainguard/ci/allocwatch.yaml, applied to a few cases.
 const gate = {
   "allocs/op": { pct: 10, min: 1 },
   "B/op": { pct: 10, min: 64 },
@@ -213,17 +213,17 @@ function How() {
 const installSteps = [
   {
     title: "Copy .chainguard and allocwatch",
-    text: "Run it from a clone of AllocWatch. If you already have a .chainguard/ci.yaml, add the allocwatch check to it by hand.",
+    text: "Run it from a clone of AllocWatch. If your repo already has a .chainguard/ci.yaml, copy allocwatch.yaml to .chainguard/ instead, next to that file.",
     command: "cp -r .chainguard allocwatch /path/to/your-repo/",
   },
   {
-    title: "Validate ci.yaml",
+    title: "Validate the check",
     text: "The Chainguard CLI prints ok when it can read the check.",
     command: "chainctl checks validate .",
   },
   {
     title: "Run it on your last commit",
-    text: "Commit first. It compares HEAD with HEAD^ and exits 1 when the PR would fail.",
+    text: "Commit first. It compares HEAD with HEAD^ and exits 0 when the PR would pass, 1 when it would fail, and 2 when it could not finish.",
     command: "CHAINGUARD_BASE_REVISION=$(git rev-parse HEAD^) bash allocwatch/run.sh",
   },
 ];
@@ -322,7 +322,7 @@ const questions = [
   },
   {
     q: "Can I change the 10% gates?",
-    a: "Yes. ALLOCWATCH_ALLOCS_PCT and the other settings are in .chainguard/ci.yaml, with a switch for each analyzer. advisory: true reports without blocking.",
+    a: "Yes. ALLOCWATCH_ALLOCS_PCT and the other settings are in .chainguard/ci/allocwatch.yaml, with a switch for each analyzer. advisory: true reports without blocking.",
   },
   {
     q: "Which hosts can the check reach?",

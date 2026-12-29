@@ -15,7 +15,10 @@ unset ALLOCWATCH_TOKEN
 server_url=${ALLOCWATCH_SERVER_URL:-}
 stored_secret=${ALLOCWATCH_STORED_SECRET:-0}
 
-root=$(pwd)
+# The check runs a copy of this directory from the base commit, so the tool is not
+# always inside the repository it looks at.
+tool_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+root=$(pwd -P)
 tmpdir=${TMPDIR:-/var/tmp}
 case "$tmpdir" in
   /|/var|/usr|/home|/root|"") die "TMPDIR is not a safe temporary directory" ;;
@@ -55,7 +58,7 @@ need_cmd go
 need_cmd bash
 
 # Thresholds and bench settings come from the environment so a repo can
-# change them in .chainguard/ci.yaml without editing this script.
+# change them in the check file without editing this script.
 count=${ALLOCWATCH_COUNT:-5}
 benchtime=${ALLOCWATCH_BENCHTIME:-200ms}
 allocs_pct=${ALLOCWATCH_ALLOCS_PCT:-10}
@@ -124,7 +127,7 @@ export GOTOOLCHAIN=${GOTOOLCHAIN:-local}
 # The comparer is its own module. A go.work in the repository must not claim it.
 echo "AllocWatch: building comparer"
 (
-  cd "$root/allocwatch"
+  cd "$tool_dir"
   CGO_ENABLED=0 GOWORK=off GOFLAGS='' GOPROXY=off GOSUMDB=off go build -o "$bin" .
 ) || die "could not build the comparer"
 

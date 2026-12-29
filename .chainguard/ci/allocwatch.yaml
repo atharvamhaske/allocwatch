@@ -1,11 +1,16 @@
 # AllocWatch fails a pull request when Go benchmarks allocate more, use more
 # memory, or leave extra goroutines behind. It also fails on static analysis
 # findings that the pull request introduces. Copy .chainguard/ and allocwatch/
-# into another repo. Checks does not allow the comparer files under .chainguard/.
+# into another repo. If that repo already has .chainguard/ci.yaml, copy this file
+# to .chainguard/allocwatch.yaml instead.
 # This check blocks merge. Set advisory: true to report without blocking.
 version: 1
 environment:
-  packages: [bash, git, go, build-base]
+  packages: [bash, git, go-1.27, build-base]
+  # Both stay empty until the default branch defines a cache pool. See the README.
+  caches:
+    gobuild: {}
+    gomod: {}
   vars:
     TMPDIR: /var/tmp
     GOTOOLCHAIN: local
@@ -32,8 +37,23 @@ checks:
       allocs/op or B/op rise past the configured threshold, when tests leave
       extra goroutines behind, or when static analysis finds a new issue.
     shell: bash
+    resources: medium
     timeout: 30m
-    script: bash allocwatch/run.sh
+    script: |
+      # Run the tool from the base commit, so a pull request cannot edit the
+      # script that judges it.
+      set -euo pipefail
+      base=$(git rev-parse --verify "${CHAINGUARD_BASE_REVISION:-HEAD^1}^{commit}")
+      tool=$(mktemp -d "${TMPDIR:-/var/tmp}/allocwatch-tool.XXXXXX")
+      if [ -n "$(git ls-tree "$base" -- allocwatch)" ]; then
+        git archive "$base" allocwatch | tar -x -C "$tool"
+        git diff --quiet "$base" HEAD -- allocwatch \
+          || echo "AllocWatch: this change edits allocwatch/. It is measured with the copy from the base commit."
+      else
+        echo "AllocWatch: the base commit has no allocwatch/ yet, so this run uses the copy from this change."
+        cp -R allocwatch "$tool/"
+      fi
+      bash "$tool/allocwatch/run.sh"
     network:
       # Reports stay in this VM. To keep history, set ALLOCWATCH_SERVER_URL and add
       # your server's host here. The README covers the token.
