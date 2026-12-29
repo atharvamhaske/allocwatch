@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -85,5 +86,23 @@ func TestSafeIdent(t *testing.T) {
 	}
 	if safeIdent("demo;rm") || safeIdent("") || safeIdent("1abc") {
 		t.Fatal("expected invalid idents to be rejected")
+	}
+}
+
+func TestFindGoStmt(t *testing.T) {
+	root := t.TempDir()
+	writeFiles(t, root, map[string]string{
+		"code/a.go":           "package a\n\nfunc F() {\n\tgo F()\n}\n",
+		"code/a_test.go":      "package a\n\nfunc G() {\n\n\tgo F()\n}\n",
+		"tests/a.go":          "package a\n",
+		"tests/a_test.go":     "package a\n\nfunc G() {\n\n\tgo G()\n}\n",
+		"elsewhere/a.go":      "package a\n",
+		"elsewhere/a_test.go": "package a\n",
+	})
+	for dir, want := range map[string]string{"code": "code/a.go:4", "tests": "tests/a_test.go:5", "elsewhere": "elsewhere/a_test.go:1"} {
+		file, line := findGoStmt(root, dir)
+		if got := fmt.Sprintf("%s:%d", file, line); got != want {
+			t.Errorf("%s: got %s, want %s", dir, got, want)
+		}
 	}
 }

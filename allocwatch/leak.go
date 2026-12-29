@@ -6,7 +6,9 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	pathpkg "path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -41,7 +43,7 @@ func PackageName(dir string) (string, error) {
 	}
 	var testName string
 	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || !fileBuilds(filepath.Join(dir, e.Name())) {
 			continue
 		}
 		fset := token.NewFileSet()
@@ -70,7 +72,7 @@ func dirHasTestMain(dir string) bool {
 		return false
 	}
 	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), "_test.go") {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), "_test.go") || !fileBuilds(filepath.Join(dir, e.Name())) {
 			continue
 		}
 		info, err := inspectGoFile(filepath.Join(dir, e.Name()))
@@ -222,17 +224,25 @@ func CompareLeaks(base, head []LeakResult, slack int) []LeakFinding {
 	return out
 }
 
+// findGoStmt points at the first go statement of a package. When the goroutine
+// starts elsewhere, it points at a test file, because an annotation needs a file.
 func findGoStmt(root, pkgDir string) (string, int) {
 	dir := filepath.Join(root, pkgDir)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return pkgDir, 1
 	}
+	// Non-test files first: a goroutine in the code matters more than one a test starts.
+	slices.SortStableFunc(entries, func(a, b os.DirEntry) int {
+		return strings.Count(a.Name(), "_test.go") - strings.Count(b.Name(), "_test.go")
+	})
+	fallback := pkgDir
 	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") {
 			continue
 		}
 		path := filepath.Join(dir, e.Name())
+		fallback = pathpkg.Join(pkgDir, e.Name())
 		data, err := os.ReadFile(path)
 		if err != nil {
 			continue
@@ -249,8 +259,5 @@ func findGoStmt(root, pkgDir string) (string, int) {
 			}
 		}
 	}
-	if pkgDir == "." {
-		return ".", 1
-	}
-	return pkgDir, 1
+	return fallback, 1
 }

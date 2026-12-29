@@ -174,11 +174,25 @@ func nearestModule(root, dir string) (string, string, error) {
 	return "", "", fmt.Errorf("no go.mod above %s", dir)
 }
 
+// modulePathFromGoMod reads the module line in all the forms go.mod allows:
+// plain, quoted, with a comment, and as a block.
 func modulePathFromGoMod(text string) string {
+	inBlock := false
 	for _, line := range strings.Split(text, "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "module ") {
-			return strings.TrimSpace(strings.TrimPrefix(line, "module "))
+		line, _, _ = strings.Cut(line, "//")
+		fields := strings.Fields(line)
+		if !inBlock {
+			if len(fields) < 2 || fields[0] != "module" {
+				continue
+			}
+			fields = fields[1:]
+			if fields[0] == "(" {
+				inBlock = true
+				continue
+			}
+		}
+		if len(fields) > 0 {
+			return strings.Trim(fields[0], "\"`")
 		}
 	}
 	return ""
@@ -191,11 +205,16 @@ func lookupLoc(locs []BenchLoc, pkg, name string) (BenchLoc, bool) {
 			return loc, true
 		}
 	}
-	// Fall back to name only when the package path on base and head drifted.
+	// Fall back to the name alone when the package paths drifted, unless two
+	// packages use the name and the answer would be a guess.
+	var found []BenchLoc
 	for _, loc := range locs {
 		if loc.Name == want {
-			return loc, true
+			found = append(found, loc)
 		}
 	}
-	return BenchLoc{}, false
+	if len(found) != 1 {
+		return BenchLoc{}, false
+	}
+	return found[0], true
 }

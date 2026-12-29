@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"go/ast"
+	"go/build"
 	"go/parser"
 	"go/token"
 	"os"
@@ -53,7 +55,7 @@ func ScanRepo(root string) ([]Module, error) {
 		m := Module{
 			Dir:    rel,
 			Path:   modulePathFromGoMod(string(data)),
-			Vendor: dirExists(filepath.Join(modDir, "vendor")),
+			Vendor: fileExists(filepath.Join(modDir, "vendor", "modules.txt")),
 		}
 		pkgs, err := scanModulePackages(root, modDir, m.Path)
 		if err != nil {
@@ -108,7 +110,7 @@ func scanModulePackages(root, modDir, modPath string) ([]Package, error) {
 			}
 			return nil
 		}
-		if !strings.HasSuffix(path, ".go") {
+		if !strings.HasSuffix(path, ".go") || !fileBuilds(path) {
 			return nil
 		}
 		dir := filepath.Dir(path)
@@ -175,6 +177,16 @@ type fileInfo struct {
 func inspectGoFile(path string) (*fileInfo, error) {
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, path, nil, 0)
+	if err != nil && f != nil && f.Name != nil && strings.HasSuffix(path, "_test.go") {
+		// Keep a test file that does not parse in the list, so the build fails
+		// with a message instead of the package dropping out without one.
+		text, readErr := os.ReadFile(path)
+		return &fileInfo{
+			pkgName:  f.Name.Name,
+			hasBench: bytes.Contains(text, []byte("\nfunc Benchmark")),
+			hasTest:  bytes.Contains(text, []byte("\nfunc Test")),
+		}, readErr
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -215,9 +227,11 @@ func isTestFunc(fn *ast.FuncDecl) bool {
 	return ts == "*testing.T" || ts == "*T"
 }
 
-func dirExists(path string) bool {
-	st, err := os.Stat(path)
-	return err == nil && st.IsDir()
+// fileBuilds reports whether build tags and the file name select a file on this
+// machine. go test would leave the others out.
+func fileBuilds(path string) bool {
+	ok, err := build.Default.MatchFile(filepath.Dir(path), filepath.Base(path))
+	return err == nil && ok
 }
 
 func fileExists(path string) bool {

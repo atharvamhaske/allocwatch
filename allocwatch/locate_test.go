@@ -90,6 +90,70 @@ func TestScanDetectsTestMain(t *testing.T) {
 	}
 }
 
+func TestScanFollowsBuildRules(t *testing.T) {
+	const bench = "import \"testing\"\nfunc BenchmarkX(b *testing.B) {}\n"
+	root := t.TempDir()
+	writeFiles(t, root, map[string]string{
+		"go.mod":                "module example.com/demo\n",
+		"ok/a_test.go":          "package ok\n" + bench,
+		"ok/main_test.go":       "//go:build integration\n\npackage ok\nimport \"testing\"\nfunc TestMain(m *testing.M) { m.Run() }\n",
+		"tagged/a_test.go":      "//go:build integration\n\npackage tagged\n" + bench,
+		"plan9/a_plan9_test.go": "package plan9\n" + bench,
+		// A file that does not parse stays, so the build can say what is wrong.
+		"syntax/a_test.go": "package syntax\n" + bench + "}\n",
+		// Only modules.txt makes a vendor directory one that go can build from.
+		"vendor/notes.md": "x\n",
+	})
+	mods, err := ScanRepo(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(mods) != 1 || mods[0].Vendor || len(mods[0].Packages) != 2 {
+		t.Fatalf("got %+v", mods)
+	}
+	if ok, syntax := mods[0].Packages[0], mods[0].Packages[1]; ok.Dir != "ok" || ok.HasTestMain || syntax.Dir != "syntax" || !syntax.HasBench {
+		t.Fatalf("got %+v", mods[0].Packages)
+	}
+	if err := WriteProbe(filepath.Join(root, "ok"), filepath.Join(root, "p.go"), filepath.Join(root, "out")); err != nil {
+		t.Fatalf("a TestMain behind a build tag is not in the way: %v", err)
+	}
+	writeFile(t, filepath.Join(root, "vendor", "modules.txt"), "# example.com/x v1.0.0\n")
+	if mods, err = ScanRepo(root); err != nil || !mods[0].Vendor {
+		t.Fatalf("got %+v, %v", mods, err)
+	}
+}
+
+func TestModulePathFromGoMod(t *testing.T) {
+	for _, text := range []string{
+		"module example.com/a\n",
+		"// Deprecated: use v2.\nmodule example.com/a // the module\n\ngo 1.22\n",
+		"module \"example.com/a\"\n",
+		"module\texample.com/a\n",
+		"module `example.com/a`\n",
+		"module (\n\t// old name\n\texample.com/a\n)\n",
+	} {
+		if got := modulePathFromGoMod(text); got != "example.com/a" {
+			t.Errorf("%q: got %q", text, got)
+		}
+	}
+	if got := modulePathFromGoMod("go 1.22\n"); got != "" {
+		t.Errorf("got %q for a go.mod without a module line", got)
+	}
+}
+
+func TestLookupLocDoesNotGuess(t *testing.T) {
+	locs := []BenchLoc{{Package: "a", Name: "BenchmarkX", File: "a_test.go"}, {Package: "b", Name: "BenchmarkX", File: "b_test.go"}, {Package: "b", Name: "BenchmarkY", File: "b_test.go"}}
+	if loc, ok := lookupLoc(locs, "b", "BenchmarkX/small"); !ok || loc.File != "b_test.go" {
+		t.Errorf("got %+v", loc)
+	}
+	if loc, ok := lookupLoc(locs, "renamed", "BenchmarkY"); !ok || loc.File != "b_test.go" {
+		t.Errorf("the only BenchmarkY is the right one, got %+v", loc)
+	}
+	if loc, ok := lookupLoc(locs, "renamed", "BenchmarkX"); ok {
+		t.Errorf("two packages have BenchmarkX, got %+v", loc)
+	}
+}
+
 func writeFile(t *testing.T, path, body string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
