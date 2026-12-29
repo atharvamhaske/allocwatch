@@ -12,6 +12,7 @@ import { body, card, h2, kicker, link, section } from "../lib/styles";
 import { cn } from "../lib/utils";
 import history from "../sample-history.json";
 import sampleJSON from "../sample-report.json";
+import { openRunde } from "./hero-font";
 
 export const metadata: Metadata = { title: "AllocWatch: catch Go allocation regressions before merge" };
 
@@ -42,12 +43,12 @@ export default function LandingPage() {
 
 function Hero() {
   return (
-    <section className="px-5 pb-10 pt-12 sm:px-11 sm:pb-[60px] sm:pt-16">
+    <section className={cn(openRunde.variable, "px-5 pb-10 pt-12 sm:px-11 sm:pb-[60px] sm:pt-16")}>
       <div className="text-center">
         <p className={cn(kicker, enter)}>A Go check for Chainguard® Checks</p>
         <h1
           className={cn(
-            "mt-4 text-balance font-display text-[clamp(36px,9vw,58px)] font-medium leading-[1.1] tracking-[-2px] text-ink [animation-delay:50ms]",
+            "mt-4 text-balance font-round text-[clamp(36px,9.4vw,60px)] font-semibold leading-[1.08] tracking-[-0.03em] text-ink [animation-delay:50ms]",
             enter,
           )}
         >

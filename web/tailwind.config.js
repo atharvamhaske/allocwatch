@@ -51,6 +51,7 @@ const config = {
           { fontFeatureSettings: '"liga" 0, "calt" 0' },
         ],
         display: ["var(--font-geist-mono)", "ui-monospace", "monospace"],
+        round: ["var(--font-open-runde)", "var(--font-inter)", "sans-serif"],
       },
       transitionTimingFunction: {
         // A color or opacity change. Anything that moves asks for ease-out.
