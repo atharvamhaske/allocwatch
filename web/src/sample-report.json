@@ -2,11 +2,11 @@
   "schema": 2,
   "tool": "allocwatch",
   "verdict": "fail",
-  "generatedAt": "2026-12-29T13:50:08Z",
+  "generatedAt": "2026-12-29T13:47:12Z",
   "meta": {
-    "baseSha": "d23f9c1da3f6fb6ff9b1c170579ddd2a6751d6cd",
-    "headSha": "4bfac71b638090c6d44da2fd633ceeb371069fe2",
-    "goVersion": "go1.26.11",
+    "baseSha": "9d121b45a7f7b590b4f75f41512ade298bb84281",
+    "headSha": "2c51a4d25e8abdaaa67c8c2923cf2332d65177e7",
+    "goVersion": "go1.27.5",
     "count": 5,
     "benchtime": "200ms",
     "repoUrl": "",
@@ -29,24 +29,24 @@
       "status": "compared",
       "verdict": "regressed",
       "allocs": {
-        "base": 9,
-        "head": 15,
+        "base": 10,
+        "head": 16,
         "delta": 6,
-        "pct": 66.66666666666666,
+        "pct": 60,
         "failed": true
       },
       "bytes": {
-        "base": 1008,
-        "head": 1681,
-        "delta": 673,
-        "pct": 66.76587301587301,
+        "base": 1032,
+        "head": 1697,
+        "delta": 665,
+        "pct": 64.43798449612403,
         "failed": true
       },
       "ns": {
-        "base": 769.9,
-        "head": 4529,
-        "delta": 3759.1,
-        "pct": 488.25821535264316,
+        "base": 985.5,
+        "head": 4585,
+        "delta": 3599.5,
+        "pct": 365.246067985794,
         "failed": false
       },
       "sites": [
@@ -59,7 +59,7 @@
           "allocs": 1
         },
         {
-          "function": "encoding/json.Marshal",
+          "function": "bytes.Clone",
           "allocs": 1
         },
         {
@@ -78,24 +78,24 @@
       "status": "compared",
       "verdict": "ok",
       "allocs": {
-        "base": 443,
-        "head": 443,
+        "base": 393,
+        "head": 393,
         "delta": 0,
         "pct": 0,
         "failed": false
       },
       "bytes": {
-        "base": 47391,
-        "head": 47411,
-        "delta": 20,
-        "pct": 0.04220210588508366,
+        "base": 49557,
+        "head": 49670,
+        "delta": 113,
+        "pct": 0.22802025949916258,
         "failed": false
       },
       "ns": {
-        "base": 171616,
-        "head": 183004,
-        "delta": 11388,
-        "pct": 6.635744918888682,
+        "base": 135656,
+        "head": 140620,
+        "delta": 4964,
+        "pct": 3.6592557645809984,
         "failed": false
       }
     },
@@ -108,24 +108,24 @@
       "status": "compared",
       "verdict": "ok",
       "allocs": {
-        "base": 324,
-        "head": 324,
+        "base": 272,
+        "head": 272,
         "delta": 0,
         "pct": 0,
         "failed": false
       },
       "bytes": {
-        "base": 32998,
-        "head": 33035,
-        "delta": 37,
-        "pct": 0.11212800775804595,
+        "base": 34964,
+        "head": 34932,
+        "delta": -32,
+        "pct": -0.09152270907218854,
         "failed": false
       },
       "ns": {
-        "base": 99940,
-        "head": 95758,
-        "delta": -4182,
-        "pct": -4.184510706423854,
+        "base": 65093,
+        "head": 65169,
+        "delta": 76,
+        "pct": 0.11675602599357843,
         "failed": false
       }
     },
@@ -138,24 +138,24 @@
       "status": "compared",
       "verdict": "ok",
       "allocs": {
-        "base": 956,
-        "head": 956,
+        "base": 554,
+        "head": 554,
         "delta": 0,
         "pct": 0,
         "failed": false
       },
       "bytes": {
-        "base": 36320,
-        "head": 36320,
+        "base": 31392,
+        "head": 31392,
         "delta": 0,
         "pct": 0,
         "failed": false
       },
       "ns": {
-        "base": 254061,
-        "head": 215592,
-        "delta": -38469,
-        "pct": -15.141639212630038,
+        "base": 189766,
+        "head": 184618,
+        "delta": -5148,
+        "pct": -2.71281472971976,
         "failed": false
       }
     }
@@ -231,24 +231,6 @@
       "message": "the argument's underlying type is a slice of bytes, should use a simple conversion instead of fmt.Sprintf",
       "url": "https://staticcheck.dev/docs/checks/#S1025",
       "status": "new"
-    },
-    {
-      "file": "server/main.go",
-      "line": 36,
-      "analyzer": "govulncheck",
-      "rule": "GO-2026-7052",
-      "message": "GO-2026-7052: Excessive CPU usage in ReverseProxy when forwarding many trailers in net/http/httputil (allocwatch/server.main)",
-      "url": "https://pkg.go.dev/vuln/GO-2026-7052",
-      "status": "existing"
-    },
-    {
-      "file": "server/main.go",
-      "line": 36,
-      "analyzer": "govulncheck",
-      "rule": "GO-2026-7052",
-      "message": "GO-2026-7052: Excessive CPU usage in ReverseProxy when forwarding many trailers in net/http/httputil (allocwatch/server.main)",
-      "url": "https://pkg.go.dev/vuln/GO-2026-7052",
-      "status": "existing"
     }
   ],
   "skipped": [],
