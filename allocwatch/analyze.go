@@ -318,7 +318,7 @@ func toolHasVersion(bin, version string) bool {
 }
 
 func runVet(root string, m Module, deadline time.Time) ([]Finding, error) {
-	raw, err := runModuleTool(root, m, deadline, "go", "vet", "./...")
+	raw, err := runModuleTool(root, m, deadline, append([]string{"go", "vet"}, m.patterns()...)...)
 	rows := parseVetOutput(root, m.Dir, raw)
 	if err == nil {
 		return rows, nil
@@ -328,7 +328,7 @@ func runVet(root string, m Module, deadline time.Time) ([]Finding, error) {
 	}
 	// go vet exits 1 for findings and for packages it could not load. With
 	// -json it exits 0 for findings, so an error here means a broken package.
-	if _, err := runModuleTool(root, m, deadline, "go", "vet", "-json", "./..."); err != nil {
+	if _, err := runModuleTool(root, m, deadline, append([]string{"go", "vet", "-json"}, m.patterns()...)...); err != nil {
 		if exited(err) {
 			err = errNoCompile
 		}
@@ -338,7 +338,7 @@ func runVet(root string, m Module, deadline time.Time) ([]Finding, error) {
 }
 
 func runStaticcheck(bin, root string, m Module, deadline time.Time) ([]Finding, error) {
-	raw, err := runModuleTool(root, m, deadline, bin, "-f", "json", "./...")
+	raw, err := runModuleTool(root, m, deadline, append([]string{bin, "-f", "json"}, m.patterns()...)...)
 	rows, parseErr := parseStaticcheckJSON(root, m.Dir, raw)
 	if !exited(err) || parseErr != nil || (err != nil && len(rows) == 0) {
 		return rows, toolError(raw, firstError(err, parseErr))
@@ -352,7 +352,7 @@ func runStaticcheck(bin, root string, m Module, deadline time.Time) ([]Finding, 
 }
 
 func runGovulncheck(bin, root string, m Module, deadline time.Time) ([]Finding, error) {
-	raw, err := runModuleTool(root, m, deadline, bin, "-format", "json", "./...")
+	raw, err := runModuleTool(root, m, deadline, append([]string{bin, "-format", "json"}, m.patterns()...)...)
 	rows, parseErr := parseGovulncheckJSON(root, m.Dir, raw)
 	if err = firstError(err, parseErr); err == nil || !exited(err) {
 		return rows, err
@@ -393,7 +393,8 @@ func runTidy(root string, m Module, work string, deadline time.Time) ([]Finding,
 }
 
 func runRace(root string, m Module, deadline time.Time) ([]Finding, error) {
-	raw, err := runModuleToolEnv(root, m, deadline, []string{"CGO_ENABLED=1"}, "go", "test", "-race", "-vet=off", "-count=1", "-timeout", "3m", "./...")
+	raw, err := runModuleToolEnv(root, m, deadline, []string{"CGO_ENABLED=1"},
+		append([]string{"go", "test", "-race", "-vet=off", "-count=1", "-timeout", "3m"}, m.patterns()...)...)
 	rows := parseRaceOutput(root, m.Dir, m.Path, raw)
 	if err == nil || errors.Is(err, errBudget) {
 		return rows, err

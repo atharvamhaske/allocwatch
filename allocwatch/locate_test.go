@@ -57,10 +57,7 @@ func TestScanRepoMultiModuleAndNoBenchmarks(t *testing.T) {
 	if len(mods) != 2 {
 		t.Fatalf("got %d modules", len(mods))
 	}
-	if !repoHasBenchmarks(mods) {
-		t.Fatal("expected a benchmark")
-	}
-	text := FormatScan(root, mods)
+	text := FormatScan(mods)
 	if !containsLine(text, "bench\tsvc\tsvc\texample.com/svc") {
 		t.Fatalf("scan output missing bench line:\n%s", text)
 	}
@@ -72,8 +69,8 @@ func TestScanRepoMultiModuleAndNoBenchmarks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if repoHasBenchmarks(mods) {
-		t.Fatal("empty repo should have no benchmarks")
+	if text := FormatScan(mods); text != "module\t.\t0\n" {
+		t.Fatalf("an empty repo has nothing to run: %q", text)
 	}
 }
 

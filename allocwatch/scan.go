@@ -9,8 +9,11 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
+	"unicode"
 )
 
 // Module is one go.mod tree inside the repository.
@@ -19,6 +22,19 @@ type Module struct {
 	Path     string
 	Vendor   bool
 	Packages []Package
+	// Dirs is every package directory, relative to the module. Odd holds the
+	// ones with a name that Go does not accept in an import path.
+	Dirs []string
+	Odd  []Package
+}
+
+// patterns are the packages to hand to a tool. One folder with an odd name makes
+// go stop at ./..., so then the others are listed one by one.
+func (m Module) patterns() []string {
+	if len(m.Odd) == 0 {
+		return []string{"./..."}
+	}
+	return m.Dirs
 }
 
 // Package is one directory that holds Go tests or benchmarks.
@@ -57,11 +73,9 @@ func ScanRepo(root string) ([]Module, error) {
 			Path:   modulePathFromGoMod(string(data)),
 			Vendor: fileExists(filepath.Join(modDir, "vendor", "modules.txt")),
 		}
-		pkgs, err := scanModulePackages(root, modDir, m.Path)
-		if err != nil {
+		if err := m.scanPackages(root, modDir); err != nil {
 			return nil, err
 		}
-		m.Packages = pkgs
 		mods = append(mods, m)
 	}
 	return mods, nil
@@ -91,7 +105,7 @@ func findModuleDirs(root string) ([]string, error) {
 	return dirs, err
 }
 
-func scanModulePackages(root, modDir, modPath string) ([]Package, error) {
+func (m *Module) scanPackages(root, modDir string) error {
 	byDir := map[string]*Package{}
 	err := filepath.WalkDir(modDir, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
@@ -124,13 +138,13 @@ func scanModulePackages(root, modDir, modPath string) ([]Package, error) {
 			if relErr != nil {
 				return relErr
 			}
-			importPath := modPath
+			importPath := m.Path
 			modRel, modRelErr := filepath.Rel(modDir, dir)
 			if modRelErr != nil {
 				return modRelErr
 			}
 			if modRel != "." {
-				importPath = modPath + "/" + filepath.ToSlash(modRel)
+				importPath = m.Path + "/" + filepath.ToSlash(modRel)
 			}
 			pkg = &Package{
 				ImportPath: importPath,
@@ -155,16 +169,49 @@ func scanModulePackages(root, modDir, modPath string) ([]Package, error) {
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return err
 	}
-	var out []Package
-	for _, pkg := range byDir {
+	dirs := make([]string, 0, len(byDir))
+	for dir := range byDir {
+		dirs = append(dirs, dir)
+	}
+	sort.Strings(dirs)
+	for _, dir := range dirs {
+		pkg := byDir[dir]
+		rel, err := filepath.Rel(modDir, dir)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if !importable(rel) || strings.ContainsFunc(pkg.Dir, unicode.IsControl) {
+			m.Odd = append(m.Odd, *pkg)
+			continue
+		}
+		m.Dirs = append(m.Dirs, "./"+rel)
 		if pkg.HasBench || pkg.HasTest {
-			out = append(out, *pkg)
+			m.Packages = append(m.Packages, *pkg)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Dir < out[j].Dir })
-	return out, nil
+	return nil
+}
+
+var (
+	pathElem = regexp.MustCompile(`^[A-Za-z0-9._~+-]*[A-Za-z0-9_~+-]$`)
+	// Go refuses names that Windows reserves on every system.
+	reserved = regexp.MustCompile(`(?i)^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)`)
+)
+
+// importable reports whether Go accepts a directory in an import path.
+func importable(rel string) bool {
+	if rel == "." {
+		return true
+	}
+	for _, elem := range strings.Split(rel, "/") {
+		if !pathElem.MatchString(elem) || reserved.MatchString(elem) {
+			return false
+		}
+	}
+	return true
 }
 
 type fileInfo struct {
@@ -243,17 +290,25 @@ func fileExists(path string) bool {
 // module <dir> <vendor:0|1>
 // bench <moduleDir> <pkgDir> <importPath>
 // leak <moduleDir> <pkgDir> <importPath> <pkgName> <hasTestMain:0|1>
-func FormatScan(root string, mods []Module) string {
+// odd <importPath> <bench|leak>
+func FormatScan(mods []Module) string {
 	var b strings.Builder
-	if fileExists(filepath.Join(root, "go.work")) {
-		b.WriteString("workspace\tgo.work\n")
-	}
 	for _, m := range mods {
+		for _, p := range m.Odd {
+			name := strings.Trim(strconv.QuoteToGraphic(p.ImportPath), `"`)
+			if p.HasBench {
+				fmt.Fprintf(&b, "odd\t%s\tbench\n", name)
+			} else if p.HasTest {
+				fmt.Fprintf(&b, "odd\t%s\tleak\n", name)
+			}
+		}
 		vendor := 0
 		if m.Vendor {
 			vendor = 1
 		}
-		fmt.Fprintf(&b, "module\t%s\t%d\n", m.Dir, vendor)
+		if !strings.ContainsFunc(m.Dir, unicode.IsControl) {
+			fmt.Fprintf(&b, "module\t%s\t%d\n", m.Dir, vendor)
+		}
 		for _, p := range m.Packages {
 			if p.HasBench {
 				fmt.Fprintf(&b, "bench\t%s\t%s\t%s\n", m.Dir, p.Dir, p.ImportPath)
@@ -268,15 +323,4 @@ func FormatScan(root string, mods []Module) string {
 		}
 	}
 	return b.String()
-}
-
-func repoHasBenchmarks(mods []Module) bool {
-	for _, m := range mods {
-		for _, p := range m.Packages {
-			if p.HasBench {
-				return true
-			}
-		}
-	}
-	return false
 }

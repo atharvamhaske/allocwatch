@@ -89,6 +89,12 @@ intact() {
   done
 }
 
+# quote_log prints output of the code under test. The bar keeps a line that starts
+# with :: from being read as an annotation or a summary.
+quote_log() {
+  tr '\r' '\n' | sed 's/^/  | /' >&2
+}
+
 need_cmd() {
   command -v "$1" >/dev/null 2>&1 || die "missing command: $1"
 }
@@ -207,14 +213,6 @@ export GOPROXY=https://proxy.golang.org
 export GOSUMDB=sum.golang.org
 export GOFLAGS=
 
-# Paths come from the directory walk in scan. They are only ever quoted, so all
-# that matters is that they stay inside the tree and fit on one line.
-usable_path() {
-  case "$1" in
-    ''|-*|/*|..|../*|*/../*|*/..|*$'\n'*|*$'\t'*) return 1 ;;
-  esac
-}
-
 in_tree() {
   if [ "$2" = "." ]; then
     echo "$1"
@@ -288,7 +286,7 @@ build_test() {
     return 0
   fi
   build_error=$(why_no_build "$(in_tree "$tree" "$pkg")" "$log")
-  tail -n 20 "$log" >&2
+  tail -n 20 "$log" | quote_log
 }
 
 # run_round runs the benchmarks of one package and adds the result lines to out.
@@ -315,8 +313,8 @@ run_round() {
   if [ "$rc" -eq 0 ] || [ "$rc" -eq 124 ]; then
     return "$rc"
   fi
-  grep -a -A 5 -e '--- FAIL' "$work/round.out" | head -n 20 >&2 || true
-  head -n 20 "$work/round.err" >&2
+  grep -a -A 5 -e '--- FAIL' "$work/round.out" | head -n 20 | quote_log || true
+  head -n 20 "$work/round.err" | quote_log
   return 1
 }
 
@@ -419,7 +417,7 @@ run_leak() {
       leak_error="tests did not finish in ${seconds}s"
     else
       leak_error="tests fail"
-      grep -a -e '--- FAIL' -e '^FAIL' -e '^panic:' "$log" | head -n 10 >&2 || tail -n 10 "$log" >&2
+      { grep -a -e '--- FAIL' -e '^FAIL' -e '^panic:' "$log" || tail -n 10 "$log"; } | head -n 10 | quote_log
     fi
     return 0
   fi
@@ -513,10 +511,9 @@ leaks=()
 while IFS=$'\t' read -r kind a b c _ e; do
   case "$kind" in
     module) vendor_of["$a"]=$b ;;
+    odd) note "$a" "$b" "skipped, because Go cannot use a folder with this name" ;;
     bench|leak)
-      if ! usable_path "$a" || ! usable_path "$b"; then
-        [ "$kind" = leak ] || note "$c" bench "has a directory name AllocWatch cannot use"
-      elif [ "$kind" = bench ]; then
+      if [ "$kind" = bench ]; then
         head_bench_pkg["$b"]=1
         index_of["$c"]=${#pkgs[@]}
         mods+=("$a"); pkgs+=("$b"); imports+=("$c")

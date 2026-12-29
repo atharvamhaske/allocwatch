@@ -64,7 +64,7 @@ func cmdScan(args []string) error {
 		fmt.Println("none")
 		return nil
 	}
-	fmt.Print(FormatScan(*root, mods))
+	fmt.Print(FormatScan(mods))
 	return nil
 }
 
