@@ -49,6 +49,8 @@ On a pull request, the check runs the copy of `allocwatch/` from the base commit
 
 A pull request can still edit the check file and change what the check runs. Ask for a code owner review on `.chainguard/` and `allocwatch/`.
 
+No check can fully stop a pull request that sets out to fool it, because its tests run as the same user as the check. AllocWatch keeps a SHA-256 of its own binary and of the results it has collected, checks them before every use, and exits 2 if one changed. That catches the simple tricks. Read the tests of a pull request from someone you do not know, as you would for any other required check.
+
 The defaults need no edits. These are the variables in `.chainguard/ci/allocwatch.yaml` if you want to change something:
 
 | Variable | Default | What it sets |

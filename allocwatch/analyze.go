@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -224,6 +225,7 @@ func compareSides(list []analyzer, root string, mods []Module, baseRoot string, 
 
 type toolset struct {
 	dir        string
+	sums       map[string][sha256.Size]byte // of the binaries installed in dir
 	staticBin  string
 	govulnBin  string
 	staticErr  error
@@ -234,7 +236,7 @@ type toolset struct {
 
 func (t *toolset) staticcheck(deadline time.Time) (string, error) {
 	if t.staticDone {
-		return t.staticBin, t.staticErr
+		return t.staticBin, firstError(t.staticErr, t.unchanged(t.staticBin))
 	}
 	t.staticDone = true
 	t.staticBin, t.staticErr = t.ensure("staticcheck", staticcheckPkg, staticcheckVersion, deadline)
@@ -243,7 +245,7 @@ func (t *toolset) staticcheck(deadline time.Time) (string, error) {
 
 func (t *toolset) govulncheck(deadline time.Time) (string, error) {
 	if t.govulnDone {
-		return t.govulnBin, t.govulnErr
+		return t.govulnBin, firstError(t.govulnErr, t.unchanged(t.govulnBin))
 	}
 	t.govulnDone = true
 	t.govulnBin, t.govulnErr = t.ensure("govulncheck", govulncheckPkg, govulncheckVersion, deadline)
@@ -252,9 +254,6 @@ func (t *toolset) govulncheck(deadline time.Time) (string, error) {
 
 func (t *toolset) ensure(name, pkg, version string, deadline time.Time) (string, error) {
 	dest := filepath.Join(t.dir, name)
-	if fileExists(dest) {
-		return dest, nil
-	}
 	if p, err := exec.LookPath(name); err == nil && toolHasVersion(p, version) {
 		return p, nil
 	}
@@ -279,10 +278,28 @@ func (t *toolset) ensure(name, pkg, version string, deadline time.Time) (string,
 		}
 		return "", fmt.Errorf("could not install %s %s: %s", name, version, clipText(msg, 240))
 	}
-	if !fileExists(dest) {
+	raw, err := os.ReadFile(dest)
+	if err != nil {
 		return "", fmt.Errorf("%s installed but the binary is missing", name)
 	}
+	if t.sums == nil {
+		t.sums = map[string][sha256.Size]byte{}
+	}
+	t.sums[dest] = sha256.Sum256(raw)
 	return dest, nil
+}
+
+// unchanged checks an installed tool before it runs again. Tests from the pull
+// request run as the same user and could have replaced it.
+func (t *toolset) unchanged(bin string) error {
+	want, ok := t.sums[bin]
+	if !ok {
+		return nil
+	}
+	if raw, err := os.ReadFile(bin); err != nil || sha256.Sum256(raw) != want {
+		return fmt.Errorf("the %s binary changed during the run", filepath.Base(bin))
+	}
+	return nil
 }
 
 func toolHasVersion(bin, version string) bool {

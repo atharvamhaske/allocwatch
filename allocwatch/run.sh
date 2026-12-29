@@ -3,6 +3,15 @@
 # static analysis findings between CHAINGUARD_BASE_REVISION and HEAD.
 set -euo pipefail
 
+if [ "${BASH_VERSINFO[0]}" -lt 4 ]; then
+  echo "AllocWatch: bash $BASH_VERSION is too old. It needs bash 4 or newer. On macOS, run 'brew install bash' and start the check with that one." >&2
+  exit 2
+fi
+
+# bash reads a script while it runs it. The braces make it read all of it first,
+# so a test cannot change the lines that come after it.
+{
+
 die() {
   echo "AllocWatch: $*" >&2
   exit 2
@@ -27,10 +36,9 @@ tmpdir=${TMPDIR:-/var/tmp}
 case "$tmpdir" in
   /|/var|/usr|/home|/root|"") die "TMPDIR is not a safe temporary directory" ;;
 esac
-work="$tmpdir/allocwatch-$$"
+work=$(mktemp -d "$tmpdir/allocwatch-XXXXXXXX")
 base_tree="$work/base"
 bin="$work/allocwatch"
-mkdir -p "$work"
 
 cleanup() {
   if [ -d "$base_tree" ]; then
@@ -44,6 +52,7 @@ trap cleanup EXIT
 # so an upload problem is a warning and the verdict stays the same.
 upload_report() {
   [ -n "$server_url" ] || return 0
+  intact "$bin"
   if [ "$stored_secret" = "1" ]; then
     "$bin" upload -stored-secret -server "$server_url" -file "$out_dir/report.json" \
       || echo "AllocWatch: the upload failed. The verdict does not change."
@@ -51,6 +60,33 @@ upload_report() {
     ALLOCWATCH_TOKEN="$upload_token" "$bin" upload -server "$server_url" -file "$out_dir/report.json" \
       || echo "AllocWatch: the upload failed. The verdict does not change."
   fi
+}
+
+digest() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum < "$1"
+  else
+    shasum -a 256 < "$1"
+  fi
+}
+
+# Tests from the pull request run as the same user, so they can write to $work.
+# seal records what a file looks like after AllocWatch wrote it, and intact stops
+# the run when something else changed it since. Call both outside a subshell.
+declare -A sealed=()
+seal() {
+  local file
+  for file in "$@"; do
+    sealed[$file]=$(digest "$file")
+  done
+}
+
+intact() {
+  local file
+  for file in "$@"; do
+    [ -f "$file" ] && [ "$(digest "$file")" = "${sealed[$file]:-}" ] \
+      || die "${file##*/} changed while code from the pull request ran, so the result cannot be trusted"
+  done
 }
 
 need_cmd() {
@@ -134,6 +170,7 @@ echo "AllocWatch: building comparer"
   cd "$tool_dir"
   CGO_ENABLED=0 GOWORK=off GOFLAGS='' GOPROXY=off GOSUMDB=off go build -o "$bin" .
 ) || die "could not build the comparer"
+seal "$bin"
 
 scan_file="$work/head.scan"
 "$bin" scan -root "$root" > "$scan_file"
@@ -214,7 +251,9 @@ use_module() {
 note() {
   local import=$1 kind=$2 reason=$3
   echo "AllocWatch: $import: $reason"
+  intact "$notes"
   printf '%s\t%s\t%s\n' "$import" "$kind" "$reason" >> "$notes"
+  seal "$notes"
 }
 
 why_no_build() {
@@ -241,7 +280,11 @@ build_test() {
     use_module "$tree" "$mod" "$vendor"
     go test -c -vet=off -o "$out" .
   ) > "$log" 2>&1 < /dev/null; then
-    [ -x "$out" ] || build_error="has no test files for this platform"
+    if [ -x "$out" ]; then
+      seal "$out"
+    else
+      build_error="has no test files for this platform"
+    fi
     return 0
   fi
   build_error=$(why_no_build "$(in_tree "$tree" "$pkg")" "$log")
@@ -255,6 +298,7 @@ run_round() {
   local tree=$1 pkg=$2 import=$3 test_bin=$4 seconds=$5 out=$6 rc=0
   shift 6
   [ "$seconds" -ge 1 ] || seconds=1
+  intact "$bin" "$test_bin"
   (
     cd "$(in_tree "$tree" "$pkg")" || exit 1
     # Without crash, the stack of a busy goroutine is missing from the dump.
@@ -264,8 +308,10 @@ run_round() {
   ) > "$work/round.out" 2> "$work/round.err" < /dev/null || rc=$?
   # Name the package after its directory on head, so a renamed module still
   # lines up with base.
+  intact "$out"
   echo "pkg: $import" >> "$out"
   grep -av '^pkg: ' "$work/round.out" >> "$out" || true
+  seal "$out"
   if [ "$rc" -eq 0 ] || [ "$rc" -eq 124 ]; then
     return "$rc"
   fi
@@ -293,6 +339,7 @@ stopped_in() {
 benchmarks_after() {
   local test_bin=$1 dir=$2 list name cut="" out=""
   shift 2
+  intact "$bin" "$test_bin"
   list=$(cd "$dir" && "$bin" limit 10 "$test_bin" -test.list '^Benchmark' 2>/dev/null < /dev/null) || return 0
   while IFS= read -r name; do
     [[ "$name" == Benchmark* ]] || continue
@@ -354,6 +401,7 @@ run_leak() {
   leak_error=""
   leak_delta=0
   rm -f "$result"
+  intact "$bin"
   status=$("$bin" probe -pkgdir "$dir" -out "$work/probe_test.go" -result "$result" -overlay "$work/overlay.json") \
     || die "probe failed for $pkg"
   if [ "$status" != "ok" ]; then
@@ -381,7 +429,9 @@ run_leak() {
 }
 
 leak_row() {
+  intact "$5"
   printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" >> "$5"
+  seal "$5"
 }
 
 # check_leak compares one package. Goroutines that are still shutting down can
@@ -434,6 +484,8 @@ notes="$work/notes"
 : > "$head_leak"
 : > "$base_leak"
 : > "$notes"
+state=("$head_bench" "$base_bench" "$head_again" "$base_again" "$head_leak" "$base_leak" "$notes")
+seal "${state[@]}"
 mkdir -p "$work/bin"
 
 declare -A vendor_of=()
@@ -570,11 +622,14 @@ compare_flags=(
 # A rise that could be noise is measured again, alone and with the same number of
 # iterations on both sides. Setup work is spread over the iterations, so a side
 # that ran fewer of them looks like it allocates more.
+intact "$bin" "${state[@]}"
 "$bin" noisy "${compare_flags[@]}" > "$work/noisy" || die "comparer failed to list noisy benchmarks"
+mapfile -t noisy < "$work/noisy"
 # At least three rounds of two samples, however low the count is.
 again=$((count > 3 ? count : 3))
 declare -A unconfirmed=()
-while IFS=$'\t' read -r import iterations name pattern <&3; do
+for row in ${noisy[@]+"${noisy[@]}"}; do
+  IFS=$'\t' read -r import iterations name pattern <<<"$row"
   if [ "$SECONDS" -ge "$recheck_stop" ]; then
     unconfirmed[$import]=$((${unconfirmed[$import]:-0} + 1))
     continue
@@ -587,7 +642,7 @@ while IFS=$'\t' read -r import iterations name pattern <&3; do
     run_round "$root" "${pkgs[$i]}" "$import" "$work/bin/$i.head" "$left" "$head_again" "${args[@]}" || break
     run_round "$base_tree" "${pkgs[$i]}" "$import" "$work/bin/$i.base" "$left" "$base_again" "${args[@]}" || break
   done
-done 3< "$work/noisy"
+done
 for import in "${!unconfirmed[@]}"; do
   note "$import" again "no time left to measure ${unconfirmed[$import]} benchmark(s) a second time, so a rise there is not confirmed (raise ALLOCWATCH_BUDGET or lower ALLOCWATCH_BENCHTIME)"
 done
@@ -614,10 +669,14 @@ profile_seconds=$((leak_stop - SECONDS))
 # This stage has its own budget, ALLOCWATCH_STATIC_BUDGET.
 findings_file="$work/findings.json"
 echo "AllocWatch: static analysis"
+intact "$bin"
 if ! "$bin" analyze -root "$root" -base-root "$base_tree" -work "$work/analyze" -out "$findings_file"; then
   echo "Skipped: static analysis: the analyzer did not finish"
   printf '%s\n' '{"findings":[],"skipped":["Skipped: static analysis: the analyzer did not finish"]}' > "$findings_file"
 fi
+
+seal "$findings_file"
+intact "$bin" "${state[@]}"
 
 set +e
 "$bin" report "${compare_flags[@]}" \
@@ -651,3 +710,4 @@ fi
 echo "AllocWatch: wrote $out_dir/report.json and $out_dir/report.html"
 upload_report
 exit "$rc"
+}
