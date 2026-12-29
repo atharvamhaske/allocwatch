@@ -4,8 +4,9 @@ function repoPath(repo: string): string {
   return repo.split("/").map(encodeURIComponent).join("/");
 }
 
+/** The names the server accepts. A name such as "a/.." would reach another API path. */
 export function isRepo(name: string): boolean {
-  return /^[^/]+\/[^/]+$/.test(name);
+  return /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}$/.test(name);
 }
 
 export function repoHref(repo: string): string {
