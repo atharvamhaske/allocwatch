@@ -173,6 +173,10 @@ func TestMain(m *testing.M) {
 	before := allocwatchGoroutines()
 	code := m.Run()
 	after := allocwatchGoroutines()
+	// Goroutines that are still shutting down are not leaks. Give them time.
+	for deadline := time.Now().Add(2 * time.Second); after > before && time.Now().Before(deadline); {
+		after = allocwatchGoroutines()
+	}
 	delta := after - before
 	if delta < 0 {
 		delta = 0
