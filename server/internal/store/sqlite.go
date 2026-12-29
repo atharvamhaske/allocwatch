@@ -177,11 +177,11 @@ func notFound(err error) error {
 }
 
 const runColumns = `runs.id, runs.verdict, runs.base_sha, runs.head_sha, runs.go_version,
-	runs.generated_at, runs.received_at, runs.benchmarks, runs.regressed, runs.leaked`
+	runs.generated_at, runs.received_at, runs.benchmarks, runs.regressed, runs.leaked, runs.findings`
 
 func (r *Run) scan(received *string) []any {
 	return []any{&r.ID, &r.Verdict, &r.BaseSHA, &r.HeadSHA, &r.GoVersion,
-		&r.GeneratedAt, received, &r.Benchmarks, &r.Regressed, &r.Leaked}
+		&r.GeneratedAt, received, &r.Benchmarks, &r.Regressed, &r.Leaked, &r.Findings}
 }
 
 func (s *SQLite) ListRepos(ctx context.Context) ([]Repo, error) {
@@ -200,10 +200,10 @@ func (s *SQLite) ListRepos(ctx context.Context) ([]Repo, error) {
 			created                                       string
 			id                                            sql.NullInt64
 			verdict, base, head, goVersion, made, receive sql.NullString
-			benchmarks, regressed, leaked                 sql.NullInt64
+			benchmarks, regressed, leaked, findings       sql.NullInt64
 		)
 		if err := rows.Scan(&repo.Name, &created, &repo.Runs, &id, &verdict, &base, &head, &goVersion,
-			&made, &receive, &benchmarks, &regressed, &leaked); err != nil {
+			&made, &receive, &benchmarks, &regressed, &leaked, &findings); err != nil {
 			return nil, err
 		}
 		if repo.CreatedAt, err = time.Parse(time.RFC3339, created); err != nil {
@@ -218,6 +218,7 @@ func (s *SQLite) ListRepos(ctx context.Context) ([]Repo, error) {
 				ID: id.Int64, Verdict: verdict.String, BaseSHA: base.String, HeadSHA: head.String,
 				GoVersion: goVersion.String, GeneratedAt: made.String, ReceivedAt: received,
 				Benchmarks: int(benchmarks.Int64), Regressed: int(regressed.Int64), Leaked: int(leaked.Int64),
+				Findings: int(findings.Int64),
 			}
 		}
 		out = append(out, repo)
@@ -226,13 +227,13 @@ func (s *SQLite) ListRepos(ctx context.Context) ([]Repo, error) {
 }
 
 func (s *SQLite) AddRun(ctx context.Context, repoID int64, doc report.Document) (int64, bool, error) {
-	raw, err := json.Marshal(doc)
+	raw, err := marshalReport(doc)
 	if err != nil {
 		return 0, false, err
 	}
 	sum := sha256.Sum256(raw)
 	digest := hex.EncodeToString(sum[:])
-	regressed, leaked := doc.Counts()
+	regressed, leaked, findings := doc.Totals()
 
 	var (
 		id      int64
@@ -245,10 +246,10 @@ func (s *SQLite) AddRun(ctx context.Context, repoID int64, doc report.Document) 
 		}
 		created = true
 		if err := tx.QueryRowContext(ctx, `INSERT INTO runs (repo_id, digest, verdict, base_sha, head_sha, go_version,
-			generated_at, received_at, benchmarks, regressed, leaked, report)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+			generated_at, received_at, benchmarks, regressed, leaked, findings, report)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
 			repoID, digest, doc.Verdict, doc.Meta.BaseSHA, doc.Meta.HeadSHA, doc.Meta.GoVersion,
-			doc.GeneratedAt, s.stamp(), len(doc.Benchmarks), regressed, leaked, string(raw)).Scan(&id); err != nil {
+			doc.GeneratedAt, s.stamp(), len(doc.Benchmarks), regressed, leaked, findings, string(raw)).Scan(&id); err != nil {
 			return err
 		}
 		insert, err := tx.PrepareContext(ctx, `INSERT INTO bench_points (repo_id, package, name, run_id, verdict,
@@ -336,6 +337,31 @@ func (s *SQLite) ListBenchmarks(ctx context.Context, repo string) ([]Benchmark, 
 		out = append(out, b)
 	}
 	return out, rows.Err()
+}
+
+// marshalReport stores the validated document. Schema 1 reports never had a
+// findings field, so it is left out and an old upload round-trips unchanged.
+func marshalReport(doc report.Document) ([]byte, error) {
+	if doc.Schema != report.Schema1 {
+		return json.Marshal(doc)
+	}
+	return json.Marshal(struct {
+		Schema      int                           `json:"schema"`
+		Tool        string                        `json:"tool"`
+		Verdict     string                        `json:"verdict"`
+		GeneratedAt string                        `json:"generatedAt"`
+		Meta        report.Meta                   `json:"meta"`
+		Thresholds  report.Thresholds             `json:"thresholds"`
+		Benchmarks  report.Rows[report.Benchmark] `json:"benchmarks"`
+		Leaks       report.Rows[report.Leak]      `json:"leaks"`
+		Skipped     report.Rows[report.Skip]      `json:"skipped"`
+		Hints       []string                      `json:"hints"`
+		Gofunc      report.Gofunc                 `json:"gofunc"`
+	}{
+		Schema: doc.Schema, Tool: doc.Tool, Verdict: doc.Verdict, GeneratedAt: doc.GeneratedAt,
+		Meta: doc.Meta, Thresholds: doc.Thresholds, Benchmarks: doc.Benchmarks, Leaks: doc.Leaks,
+		Skipped: doc.Skipped, Hints: doc.Hints, Gofunc: doc.Gofunc,
+	})
 }
 
 func (s *SQLite) History(ctx context.Context, repo, pkg, name string, limit int) ([]Point, error) {

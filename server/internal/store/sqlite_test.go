@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -173,7 +172,7 @@ func TestGetRunStaysInsideTheRepository(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, _ := json.Marshal(doc)
+	want, _ := marshalReport(doc)
 	if !bytes.Equal(got.Report, want) || got.HeadSHA != doc.Meta.HeadSHA {
 		t.Fatalf("run %+v", got)
 	}
@@ -312,7 +311,7 @@ func TestRefusesANewerDatabase(t *testing.T) {
 
 func TestFailedMigrationLeavesNothingBehind(t *testing.T) {
 	ctx, s := context.Background(), open(t)
-	if err := s.applyMigration(ctx, 2, `CREATE TABLE half (id INTEGER); SELECT nope FROM nowhere;`); err == nil {
+	if err := s.applyMigration(ctx, 3, `CREATE TABLE half (id INTEGER); SELECT nope FROM nowhere;`); err == nil {
 		t.Fatal("expected an error")
 	}
 	var name string

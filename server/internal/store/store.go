@@ -68,6 +68,7 @@ type Run struct {
 	Benchmarks  int       `json:"benchmarks"`
 	Regressed   int       `json:"regressed"`
 	Leaked      int       `json:"leaked"`
+	Findings    int       `json:"findings"`
 }
 
 type RunReport struct {

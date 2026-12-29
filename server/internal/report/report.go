@@ -1,5 +1,6 @@
-// Package report reads and checks AllocWatch schema 1 reports. The fields are
-// described in allocwatch/SCHEMA.md.
+// Package report reads and checks AllocWatch schema 1 and schema 2 reports.
+// The fields are described in allocwatch/SCHEMA.md. Schema 1 reports have no
+// findings array. Schema 2 adds findings and stays readable here.
 package report
 
 import (
@@ -17,18 +18,22 @@ import (
 	"unicode"
 )
 
-const Schema = 1
+const (
+	Schema1 = 1
+	Schema  = 2
+)
 
 // Limits on what one report can hold. They are far above what a real run
 // writes and keep one upload from creating a huge number of rows.
 const (
-	maxRows  = 5000
-	maxSites = 20
-	maxHints = 50
-	maxSteps = 200
-	maxName  = 1024
-	maxText  = 8192
-	maxValue = 1e18
+	maxRows     = 5000
+	maxSites    = 20
+	maxHints    = 50
+	maxSteps    = 200
+	maxFindings = 2000
+	maxName     = 1024
+	maxText     = 8192
+	maxValue    = 1e18
 )
 
 type Document struct {
@@ -40,6 +45,7 @@ type Document struct {
 	Thresholds  Thresholds      `json:"thresholds"`
 	Benchmarks  Rows[Benchmark] `json:"benchmarks"`
 	Leaks       Rows[Leak]      `json:"leaks"`
+	Findings    Rows[Finding]   `json:"findings"`
 	Skipped     Rows[Skip]      `json:"skipped"`
 	Hints       []string        `json:"hints"`
 	Gofunc      Gofunc          `json:"gofunc"`
@@ -141,6 +147,16 @@ type Skip struct {
 	Reason  string `json:"reason"`
 }
 
+type Finding struct {
+	File     string `json:"file"`
+	Line     int    `json:"line"`
+	Analyzer string `json:"analyzer"`
+	Rule     string `json:"rule"`
+	Message  string `json:"message"`
+	URL      string `json:"url"`
+	Status   string `json:"status"`
+}
+
 type MCPCall struct {
 	Tool      string         `json:"tool"`
 	Arguments map[string]any `json:"arguments"`
@@ -178,8 +194,15 @@ func Decode(r io.Reader) (Document, error) {
 	return doc, doc.Validate()
 }
 
-// Counts returns how many benchmarks regressed and how many packages leaked.
+// Counts returns how many benchmarks regressed, how many packages leaked, and
+// how many static analysis findings are new.
 func (d Document) Counts() (regressed, leaked int) {
+	regressed, leaked, _ = d.Totals()
+	return regressed, leaked
+}
+
+// Totals is Counts plus the number of new static analysis findings.
+func (d Document) Totals() (regressed, leaked, findings int) {
 	for _, b := range d.Benchmarks {
 		if b.Verdict == "regressed" {
 			regressed++
@@ -190,12 +213,17 @@ func (d Document) Counts() (regressed, leaked int) {
 			leaked++
 		}
 	}
-	return regressed, leaked
+	for _, f := range d.Findings {
+		if f.Status == "new" {
+			findings++
+		}
+	}
+	return regressed, leaked, findings
 }
 
 func (d Document) Validate() error {
 	c := &checker{}
-	c.check(d.Schema == Schema, "schema", "must be 1")
+	c.check(d.Schema == Schema1 || d.Schema == Schema, "schema", "must be 1 or 2")
 	c.check(d.Tool == "allocwatch", "tool", `must be "allocwatch"`)
 	c.oneOf("verdict", d.Verdict, "pass", "fail", "skipped")
 	_, err := time.Parse(time.RFC3339, d.GeneratedAt)
@@ -219,6 +247,11 @@ func (d Document) Validate() error {
 
 	c.rows("benchmarks", len(d.Benchmarks), maxRows, d.Benchmarks == nil)
 	c.rows("leaks", len(d.Leaks), maxRows, d.Leaks == nil)
+	if d.Schema == Schema1 {
+		c.check(len(d.Findings) == 0, "findings", "is not part of schema 1")
+	} else {
+		c.rows("findings", len(d.Findings), maxFindings, d.Findings == nil)
+	}
 	c.rows("skipped", len(d.Skipped), maxRows, d.Skipped == nil)
 	c.rows("hints", len(d.Hints), maxHints, d.Hints == nil)
 	c.rows("gofunc.steps", len(d.Gofunc.Steps), maxSteps, d.Gofunc.Steps == nil)
@@ -236,6 +269,9 @@ func (d Document) Validate() error {
 	}
 	for i, l := range d.Leaks {
 		c.leak(fmt.Sprintf("leaks[%d]", i), l)
+	}
+	for i, f := range d.Findings {
+		c.finding(fmt.Sprintf("findings[%d]", i), f)
 	}
 	for i, s := range d.Skipped {
 		at := fmt.Sprintf("skipped[%d]", i)
@@ -256,14 +292,14 @@ func (d Document) Validate() error {
 		c.check(gofuncURL(s.OpenURL), at+".openUrl", "must be a gofunc.xyz URL")
 	}
 
-	regressed, leaked := d.Counts()
+	regressed, leaked, findings := d.Totals()
 	switch d.Verdict {
 	case "fail":
-		c.check(regressed+leaked > 0, "verdict", "is fail, but nothing regressed or leaked")
+		c.check(regressed+leaked+findings > 0, "verdict", "is fail, but nothing regressed, leaked, or introduced a finding")
 	case "pass":
-		c.check(regressed+leaked == 0, "verdict", "is pass, but something regressed or leaked")
+		c.check(regressed+leaked+findings == 0, "verdict", "is pass, but something regressed, leaked, or introduced a finding")
 	case "skipped":
-		c.check(len(d.Benchmarks)+len(d.Leaks) == 0, "verdict", "is skipped, but the report has results")
+		c.check(len(d.Benchmarks)+len(d.Leaks)+len(d.Findings) == 0, "verdict", "is skipped, but the report has results")
 	}
 	return c.err
 }
@@ -340,6 +376,16 @@ func (c *checker) benchmark(at string, b Benchmark) {
 		c.check(m.Head == nil || inRange(*m.Head), field+".head", "is out of range")
 		c.check(m.Delta == nil || math.Abs(*m.Delta) <= maxValue, field+".delta", "is out of range")
 	}
+}
+
+func (c *checker) finding(at string, f Finding) {
+	c.relPath(at+".file", f.File)
+	c.check(f.Line >= 0, at+".line", "is negative")
+	c.required(at+".analyzer", f.Analyzer, 64)
+	c.text(at+".rule", f.Rule, 128)
+	c.required(at+".message", f.Message, maxText)
+	c.check(f.URL == "" || httpsURL(f.URL), at+".url", "must be an https URL")
+	c.oneOf(at+".status", f.Status, "new", "existing")
 }
 
 func (c *checker) leak(at string, l Leak) {

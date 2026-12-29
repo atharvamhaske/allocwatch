@@ -35,6 +35,9 @@ func TestDecodeRealReports(t *testing.T) {
 			continue
 		}
 		regressed, leaked := doc.Counts()
+		if doc.Schema != 1 {
+			t.Errorf("%s: schema %d, schema 1 reports must still decode", name, doc.Schema)
+		}
 		if doc.Verdict != want.verdict || regressed != want.regressed || leaked != want.leaked {
 			t.Errorf("%s: %s %d %d", name, doc.Verdict, regressed, leaked)
 		}
@@ -58,10 +61,52 @@ func TestDecodeKeepsEveryField(t *testing.T) {
 	if err := json.Unmarshal(again, &got); err != nil {
 		t.Fatal(err)
 	}
+	if m, ok := want.(map[string]any); ok {
+		if _, has := m["findings"]; !has {
+			if g, ok := got.(map[string]any); ok {
+				delete(g, "findings")
+			}
+		}
+	}
 	a, _ := json.Marshal(want)
 	b, _ := json.Marshal(got)
 	if !bytes.Equal(a, b) {
 		t.Fatalf("the server drops a field the comparer writes\nwant %s\ngot  %s", a, b)
+	}
+}
+
+func TestDecodeSchema2Findings(t *testing.T) {
+	var doc map[string]any
+	if err := json.Unmarshal(load(t, "pass.json"), &doc); err != nil {
+		t.Fatal(err)
+	}
+	doc["schema"] = 2
+	doc["verdict"] = "fail"
+	doc["findings"] = []any{map[string]any{
+		"file": "demo/handler.go", "line": 12, "analyzer": "vet", "rule": "printf",
+		"message": "fmt.Printf format %d has arg name of wrong type string",
+		"url":     "https://pkg.go.dev/cmd/vet", "status": "new",
+	}}
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := Decode(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, findings := got.Totals()
+	if findings != 1 || got.Findings[0].Analyzer != "vet" {
+		t.Fatalf("findings %+v", got.Findings)
+	}
+
+	doc["findings"] = []any{map[string]any{
+		"file": "../etc/passwd", "line": 1, "analyzer": "vet", "rule": "printf",
+		"message": "bad", "url": "https://pkg.go.dev/cmd/vet", "status": "new",
+	}}
+	raw, _ = json.Marshal(doc)
+	if _, err := Decode(bytes.NewReader(raw)); err == nil {
+		t.Fatal("a finding path outside the repository must be rejected")
 	}
 }
 
@@ -87,7 +132,7 @@ func TestDecodeRejects(t *testing.T) {
 		edit func(map[string]any)
 		want string
 	}{
-		"schema":           {set("schema", 2), "schema"},
+		"schema":           {set("schema", 3), "schema"},
 		"tool":             {set("tool", "other"), "tool"},
 		"verdict":          {set("verdict", "maybe"), "verdict"},
 		"verdict mismatch": {set("verdict", "pass"), "verdict is pass"},
