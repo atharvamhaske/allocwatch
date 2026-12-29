@@ -4,6 +4,7 @@ WORKDIR /app
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
 COPY web/ ./
+ENV NEXT_TELEMETRY_DISABLED=1
 RUN npm run build
 
 FROM cgr.dev/chainguard/go:latest@sha256:aa1eb9a38526c7d6e3709296d843e28665745bc4ff996308097b808b16eca381 AS server
