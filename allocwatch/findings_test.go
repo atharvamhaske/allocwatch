@@ -134,6 +134,30 @@ Previous write at 0x00c000109020 by main goroutine:
 	}
 }
 
+func TestTidyFindingIsOnePerModule(t *testing.T) {
+	base := parseTidyDiff("demo", "go.mod changed\nmodule demo\n")
+	head := parseTidyDiff("demo", "go.mod changed\nmodule demo\nrequire example.com/more v1.0.0\n")
+	if got := DiffFindings(base, head); len(newFindings(got)) != 0 {
+		t.Fatalf("a module that was untidy on base must not fail: %+v", got)
+	}
+	if got := DiffFindings(nil, head); len(newFindings(got)) != 1 {
+		t.Fatalf("a module that was tidy on base must fail: %+v", got)
+	}
+}
+
+func TestParsersReportOutputThatWasCutShort(t *testing.T) {
+	row := `{"code":"SA4006","location":{"file":"/tmp/repo/a.go","line":8},"message":"never used"}`
+	rows, err := parseStaticcheckJSON("/tmp/repo", ".", []byte(row+"\n"+row[:40]))
+	if len(rows) != 1 || err == nil {
+		t.Fatalf("staticcheck: rows %+v err %v", rows, err)
+	}
+	vuln := `{"finding":{"osv":"GO-2021-0113","trace":[{"function":"Parse","position":{"filename":"/tmp/repo/a.go","line":9}}]}}`
+	rows, err = parseGovulncheckJSON("/tmp/repo", ".", []byte(vuln+"\n"+vuln[:40]))
+	if len(rows) != 1 || err == nil {
+		t.Fatalf("govulncheck: rows %+v err %v", rows, err)
+	}
+}
+
 func TestFindingSanitizesUntrustedOutput(t *testing.T) {
 	f := sanitizeFinding(Finding{
 		File:     "../etc/passwd",

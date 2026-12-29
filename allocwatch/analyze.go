@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -70,7 +71,17 @@ func analyzeBudget() time.Duration {
 	return d
 }
 
-// RunAnalysis runs each enabled analyzer on base and head and returns the
+// analyzer runs one tool on one module. An error means the tool did not finish,
+// so the findings returned with it are real but may not be all of them.
+type analyzer struct {
+	name string
+	run  func(root string, m Module) ([]Finding, error)
+	// baseReruns is how many more times to look on base for a finding that only
+	// head has. It is for tools that can miss a problem that is there.
+	baseReruns int
+}
+
+// RunAnalysis runs each enabled analyzer on head and base and returns the
 // findings that head has, marked new or existing.
 func RunAnalysis(cfg AnalyzeConfig) (AnalyzeResult, error) {
 	if cfg.Budget <= 0 {
@@ -89,7 +100,9 @@ func RunAnalysis(cfg AnalyzeConfig) (AnalyzeResult, error) {
 	}
 	var baseMods []Module
 	if cfg.BaseRoot != "" {
-		baseMods, _ = ScanRepo(cfg.BaseRoot)
+		if baseMods, err = ScanRepo(cfg.BaseRoot); err != nil {
+			return AnalyzeResult{}, fmt.Errorf("could not read base: %w", err)
+		}
 	}
 
 	tools := toolset{dir: filepath.Join(cfg.Work, "tools")}
@@ -97,92 +110,116 @@ func RunAnalysis(cfg AnalyzeConfig) (AnalyzeResult, error) {
 		return AnalyzeResult{}, err
 	}
 
-	var skipped []string
-	head := []Finding{}
-	base := []Finding{}
+	var list []analyzer
+	if cfg.Vet {
+		list = append(list, analyzer{name: "vet", run: func(root string, m Module) ([]Finding, error) {
+			return runVet(root, m, deadline)
+		}})
+	}
+	if cfg.Staticcheck {
+		list = append(list, analyzer{name: "staticcheck", run: func(root string, m Module) ([]Finding, error) {
+			bin, err := tools.staticcheck(deadline)
+			if err != nil {
+				return nil, err
+			}
+			return runStaticcheck(bin, root, m, deadline)
+		}})
+	}
+	if cfg.Govuln {
+		list = append(list, analyzer{name: "govulncheck", run: func(root string, m Module) ([]Finding, error) {
+			bin, err := tools.govulncheck(deadline)
+			if err != nil {
+				return nil, err
+			}
+			return runGovulncheck(bin, root, m, deadline)
+		}})
+	}
+	if cfg.Tidy {
+		list = append(list, analyzer{name: "tidy", run: func(root string, m Module) ([]Finding, error) {
+			return runTidy(root, m, cfg.Work, deadline)
+		}})
+	}
+	if cfg.Race {
+		list = append(list, analyzer{name: "race", baseReruns: 2, run: func(root string, m Module) ([]Finding, error) {
+			if !hasCCompiler() {
+				return nil, errors.New("no C compiler is installed, and the race detector needs one")
+			}
+			return runRace(root, m, deadline)
+		}})
+	}
+	for i, a := range list {
+		run := a.run
+		list[i].run = func(root string, m Module) ([]Finding, error) {
+			if time.Now().After(deadline) {
+				return nil, errBudget
+			}
+			return run(root, m)
+		}
+	}
+	return compareSides(list, cfg.Root, mods, cfg.BaseRoot, baseMods), nil
+}
 
-	runSide := func(root string, modules []Module, into *[]Finding) {
-		if root == "" || len(modules) == 0 {
-			return
-		}
-		if cfg.Vet {
-			if time.Now().After(deadline) {
-				skipped = append(skipped, skipNote("vet", "the static analysis time budget ran out"))
-			} else {
-				rows, note := runVet(root, modules, deadline)
-				*into = append(*into, rows...)
-				if note != "" {
-					skipped = append(skipped, note)
-				}
+// compareSides runs each analyzer on head, and on base only when head has
+// something to compare. A finding is new only when base was fully analyzed and
+// does not have it. When base did not finish, nobody can tell, so the finding
+// is left out and counted in a skip note.
+func compareSides(list []analyzer, root string, mods []Module, baseRoot string, baseMods []Module) AnalyzeResult {
+	onBase := map[string]Module{}
+	for _, m := range baseMods {
+		onBase[m.Dir] = m
+	}
+	out := AnalyzeResult{Findings: []Finding{}, Skipped: []string{}}
+	for _, a := range list {
+		var baseErr error
+		unknown := 0
+		for _, m := range mods {
+			head, err := a.run(root, m)
+			if err != nil {
+				out.Skipped = append(out.Skipped, skipNote(a.name, err.Error()))
 			}
-		}
-		if cfg.Staticcheck {
-			if time.Now().After(deadline) {
-				skipped = append(skipped, skipNote("staticcheck", "the static analysis time budget ran out"))
-			} else if bin, err := tools.staticcheck(deadline); err != nil {
-				skipped = append(skipped, skipNote("staticcheck", err.Error()))
-			} else {
-				rows, note := runStaticcheck(bin, root, modules, deadline)
-				*into = append(*into, rows...)
-				if note != "" {
-					skipped = append(skipped, note)
-				}
+			bm, ok := onBase[m.Dir]
+			if len(head) == 0 || !ok {
+				out.Findings = append(out.Findings, DiffFindings(nil, head)...)
+				continue
 			}
-		}
-		if cfg.Govuln {
-			if time.Now().After(deadline) {
-				skipped = append(skipped, skipNote("govulncheck", "the static analysis time budget ran out"))
-			} else if bin, err := tools.govulncheck(deadline); err != nil {
-				skipped = append(skipped, skipNote("govulncheck", err.Error()))
-			} else {
-				rows, note := runGovulncheck(bin, root, modules, deadline)
-				*into = append(*into, rows...)
-				if note != "" {
-					skipped = append(skipped, note)
-				}
+			base, err := a.run(baseRoot, bm)
+			rows := DiffFindings(base, head)
+			for i := 0; err == nil && i < a.baseReruns && len(newFindings(rows)) > 0; i++ {
+				more, _ := a.run(baseRoot, bm)
+				base = append(base, more...)
+				rows = DiffFindings(base, head)
 			}
-		}
-		if cfg.Tidy {
-			if time.Now().After(deadline) {
-				skipped = append(skipped, skipNote("tidy", "the static analysis time budget ran out"))
-			} else {
-				rows, note := runTidy(root, modules, cfg.Work, deadline)
-				*into = append(*into, rows...)
-				if note != "" {
-					skipped = append(skipped, note)
+			if err != nil {
+				known := rows[:0]
+				for _, f := range rows {
+					if f.Status == "existing" {
+						known = append(known, f)
+					}
 				}
-			}
-		}
-		if cfg.Race {
-			if time.Now().After(deadline) {
-				skipped = append(skipped, skipNote("race", "the static analysis time budget ran out"))
-			} else if !hasCCompiler() {
-				skipped = append(skipped, skipNote("race", "no C compiler is installed, and the race detector needs one"))
-			} else {
-				rows, note := runRace(root, modules, deadline)
-				*into = append(*into, rows...)
-				if note != "" {
-					skipped = append(skipped, note)
+				if n := len(rows) - len(known); n > 0 {
+					unknown += n
+					baseErr = err
 				}
+				rows = known
 			}
+			out.Findings = append(out.Findings, rows...)
+		}
+		if unknown > 0 {
+			noun := "findings"
+			if unknown == 1 {
+				noun = "finding"
+			}
+			out.Skipped = append(out.Skipped, skipNote(a.name, fmt.Sprintf(
+				"%d %s not compared, because base did not finish: %s", unknown, noun, baseErr)))
 		}
 	}
-
-	// Head first so a budget skip still reports what the pull request has.
-	runSide(cfg.Root, mods, &head)
-	runSide(cfg.BaseRoot, baseMods, &base)
-
-	out := AnalyzeResult{
-		Findings: DiffFindings(base, head),
-		Skipped:  uniqueStrings(skipped),
+	if len(out.Findings) > maxFindings {
+		out.Findings = out.Findings[:maxFindings]
 	}
-	if out.Findings == nil {
-		out.Findings = []Finding{}
+	if len(out.Skipped) > 0 {
+		out.Skipped = uniqueStrings(out.Skipped)
 	}
-	if out.Skipped == nil {
-		out.Skipped = []string{}
-	}
-	return out, nil
+	return out
 }
 
 type toolset struct {
@@ -263,96 +300,135 @@ func toolHasVersion(bin, version string) bool {
 	return strings.Contains(string(out), strings.TrimPrefix(version, "v")) || strings.Contains(string(out), version)
 }
 
-func runVet(root string, mods []Module, deadline time.Time) ([]Finding, string) {
-	var out []Finding
-	for _, m := range mods {
-		raw, err := runModuleTool(root, m, deadline, "go", "vet", "./...")
-		if err != nil && len(raw) == 0 {
-			return out, skipNote("vet", err.Error())
-		}
-		out = append(out, parseVetOutput(root, m.Dir, raw)...)
+func runVet(root string, m Module, deadline time.Time) ([]Finding, error) {
+	raw, err := runModuleTool(root, m, deadline, "go", "vet", "./...")
+	rows := parseVetOutput(root, m.Dir, raw)
+	if err == nil {
+		return rows, nil
 	}
-	return out, ""
+	if !exited(err) || len(rows) == 0 {
+		return rows, toolError(raw, err)
+	}
+	// go vet exits 1 for findings and for packages it could not load. With
+	// -json it exits 0 for findings, so an error here means a broken package.
+	if _, err := runModuleTool(root, m, deadline, "go", "vet", "-json", "./..."); err != nil {
+		if exited(err) {
+			err = errNoCompile
+		}
+		return rows, err
+	}
+	return rows, nil
 }
 
-func runStaticcheck(bin, root string, mods []Module, deadline time.Time) ([]Finding, string) {
-	var out []Finding
-	for _, m := range mods {
-		raw, err := runModuleTool(root, m, deadline, bin, "-f", "json", "./...")
-		rows, parseErr := parseStaticcheckJSON(root, m.Dir, raw)
-		if parseErr != nil && len(rows) == 0 {
-			if err != nil {
-				return out, skipNote("staticcheck", firstNonEmpty(err.Error(), parseErr.Error()))
-			}
-			return out, skipNote("staticcheck", parseErr.Error())
-		}
-		out = append(out, rows...)
+func runStaticcheck(bin, root string, m Module, deadline time.Time) ([]Finding, error) {
+	raw, err := runModuleTool(root, m, deadline, bin, "-f", "json", "./...")
+	rows, parseErr := parseStaticcheckJSON(root, m.Dir, raw)
+	if !exited(err) || parseErr != nil || (err != nil && len(rows) == 0) {
+		return rows, toolError(raw, firstError(err, parseErr))
 	}
-	return out, ""
+	for _, f := range rows {
+		if f.Rule == "compile" {
+			return rows, errNoCompile
+		}
+	}
+	return rows, nil
 }
 
-func runGovulncheck(bin, root string, mods []Module, deadline time.Time) ([]Finding, string) {
-	var out []Finding
-	for _, m := range mods {
-		raw, err := runModuleTool(root, m, deadline, bin, "-format", "json", "./...")
-		rows, parseErr := parseGovulncheckJSON(root, m.Dir, raw)
-		if parseErr != nil && len(rows) == 0 {
-			reason := parseErr.Error()
-			if err != nil {
-				reason = err.Error()
-			}
-			if looksLikeNetwork(reason) || looksLikeNetwork(string(raw)) {
-				return out, skipNote("govulncheck", "could not reach the vulnerability database")
-			}
-			return out, skipNote("govulncheck", reason)
-		}
-		out = append(out, rows...)
+func runGovulncheck(bin, root string, m Module, deadline time.Time) ([]Finding, error) {
+	raw, err := runModuleTool(root, m, deadline, bin, "-format", "json", "./...")
+	rows, parseErr := parseGovulncheckJSON(root, m.Dir, raw)
+	if err = firstError(err, parseErr); err == nil || !exited(err) {
+		return rows, err
 	}
-	return out, ""
+	// The reason follows the JSON, which always names the database, so look
+	// for a network error only in the part after it.
+	if i := bytes.LastIndex(raw, []byte("govulncheck: ")); i >= 0 {
+		reason := string(raw[i+len("govulncheck: "):])
+		if strings.HasPrefix(reason, "loading packages:") {
+			return rows, errNoCompile
+		}
+		if looksLikeNetwork(reason) {
+			return rows, errors.New("could not reach the vulnerability database")
+		}
+		err = errors.New(clipText(spaceRun.ReplaceAllString(reason, " "), 200))
+	}
+	return rows, err
 }
 
-func runTidy(root string, mods []Module, work string, deadline time.Time) ([]Finding, string) {
-	var out []Finding
-	for i, m := range mods {
-		if time.Now().After(deadline) {
-			return out, skipNote("tidy", "the static analysis time budget ran out")
+func runTidy(root string, m Module, work string, deadline time.Time) ([]Finding, error) {
+	// A fresh copy each time, so base never sees a file that only head has.
+	dst, err := os.MkdirTemp(work, "tidy-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dst)
+	if err := copyModule(moduleAbs(root, m.Dir), dst); err != nil {
+		return nil, err
+	}
+	beforeMod, _ := os.ReadFile(filepath.Join(dst, "go.mod"))
+	beforeSum, _ := os.ReadFile(filepath.Join(dst, "go.sum"))
+	if _, err := runInDir(dst, m.Vendor, deadline, "go", "mod", "tidy"); err != nil {
+		return nil, err
+	}
+	afterMod, _ := os.ReadFile(filepath.Join(dst, "go.mod"))
+	afterSum, _ := os.ReadFile(filepath.Join(dst, "go.sum"))
+	return parseTidyDiff(m.Dir, tidyDiff(beforeMod, afterMod, beforeSum, afterSum)), nil
+}
+
+func runRace(root string, m Module, deadline time.Time) ([]Finding, error) {
+	raw, err := runModuleToolEnv(root, m, deadline, []string{"CGO_ENABLED=1"}, "go", "test", "-race", "-vet=off", "-count=1", "-timeout", "3m", "./...")
+	rows := parseRaceOutput(root, m.Dir, m.Path, raw)
+	if err == nil || errors.Is(err, errBudget) {
+		return rows, err
+	}
+	if len(rows) == 0 {
+		text := string(raw) + " " + err.Error()
+		if strings.Contains(text, "-race requires") || strings.Contains(text, "gcc") || strings.Contains(text, "C compiler") {
+			return nil, errors.New("the race detector could not start")
 		}
-		src := moduleAbs(root, m.Dir)
-		dst := filepath.Join(work, fmt.Sprintf("tidy-%d", i))
-		if err := copyModule(src, dst); err != nil {
-			return out, skipNote("tidy", err.Error())
+		// A failing test is not a race finding. The leak stage already
+		// ran the tests. Skip race rather than fail the check twice.
+		return nil, errors.New("tests did not finish under the race detector")
+	}
+	if !exited(err) || testsCutShort(raw) {
+		return rows, errors.New("tests did not finish under the race detector")
+	}
+	return rows, nil
+}
+
+var (
+	errBudget    = errors.New("the static analysis time budget ran out")
+	errNoCompile = errors.New("some packages did not compile")
+)
+
+// exited reports whether a tool ran to its own end. A non-zero exit is normal
+// for a tool that found something. A timeout or a kill is not.
+func exited(err error) bool {
+	var exit *exec.ExitError
+	return err == nil || errors.As(err, &exit) && exit.ExitCode() > 0
+}
+
+// toolError prefers what the tool printed over a bare "exit status 1".
+func toolError(raw []byte, err error) error {
+	if !exited(err) {
+		return err
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if line != "" && line[0] != '#' && line[0] != '{' {
+			return errors.New(clipText(line, 200))
 		}
-		beforeMod, _ := os.ReadFile(filepath.Join(dst, "go.mod"))
-		beforeSum, _ := os.ReadFile(filepath.Join(dst, "go.sum"))
-		_, err := runInDir(dst, m.Vendor, deadline, "go", "mod", "tidy")
+	}
+	return err
+}
+
+func firstError(errs ...error) error {
+	for _, err := range errs {
 		if err != nil {
-			return out, skipNote("tidy", err.Error())
-		}
-		afterMod, _ := os.ReadFile(filepath.Join(dst, "go.mod"))
-		afterSum, _ := os.ReadFile(filepath.Join(dst, "go.sum"))
-		diff := tidyDiff(beforeMod, afterMod, beforeSum, afterSum)
-		out = append(out, parseTidyDiff(m.Dir, diff)...)
-	}
-	return out, ""
-}
-
-func runRace(root string, mods []Module, deadline time.Time) ([]Finding, string) {
-	var out []Finding
-	for _, m := range mods {
-		raw, err := runModuleToolEnv(root, m, deadline, []string{"CGO_ENABLED=1"}, "go", "test", "-race", "-vet=off", "-count=1", "-timeout", "3m", "./...")
-		rows := parseRaceOutput(root, m.Dir, m.Path, raw)
-		out = append(out, rows...)
-		if err != nil && len(rows) == 0 {
-			text := string(raw) + " " + err.Error()
-			if strings.Contains(text, "-race requires") || strings.Contains(text, "gcc") || strings.Contains(text, "C compiler") {
-				return out, skipNote("race", "the race detector could not start")
-			}
-			// A failing test is not a race finding. The leak stage already
-			// ran the tests. Skip race rather than fail the check twice.
-			return out, skipNote("race", "tests did not finish under the race detector")
+			return err
 		}
 	}
-	return out, ""
+	return nil
 }
 
 func runModuleTool(root string, m Module, deadline time.Time, args ...string) ([]byte, error) {
@@ -377,7 +453,7 @@ func runInDirEnv(dir string, vendor bool, deadline time.Time, extraEnv []string,
 	}
 	remain := time.Until(deadline)
 	if remain <= 0 {
-		return nil, fmt.Errorf("the static analysis time budget ran out")
+		return nil, errBudget
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), remain)
 	defer cancel()
@@ -394,7 +470,7 @@ func runInDirEnv(dir string, vendor bool, deadline time.Time, extraEnv []string,
 	cmd.Stderr = &buf
 	err := cmd.Run()
 	if ctx.Err() == context.DeadlineExceeded {
-		return buf.Bytes(), fmt.Errorf("timed out")
+		return buf.Bytes(), errBudget
 	}
 	return buf.Bytes(), err
 }

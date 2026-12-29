@@ -88,10 +88,7 @@ func parseStaticcheckJSON(root, module string, raw []byte) ([]Finding, error) {
 				return out, nil
 			}
 			// staticcheck can mix a compile error with JSON. Keep what parsed.
-			if len(out) > 0 {
-				return out, nil
-			}
-			return nil, err
+			return out, err
 		}
 		if row.Code == "" && row.Message == "" {
 			continue
@@ -137,17 +134,15 @@ type vulnMessage struct {
 func parseGovulncheckJSON(root, module string, raw []byte) ([]Finding, error) {
 	summaries := map[string]string{}
 	var findings []Finding
+	var cut error
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	for {
 		var msg vulnMessage
 		if err := dec.Decode(&msg); err != nil {
-			if err == io.EOF {
-				break
+			if err != io.EOF {
+				cut = err
 			}
-			if len(findings) > 0 || len(summaries) > 0 {
-				break
-			}
-			return nil, err
+			break
 		}
 		if msg.OSV != nil && msg.OSV.ID != "" {
 			summaries[msg.OSV.ID] = firstNonEmpty(msg.OSV.Summary, msg.OSV.Details)
@@ -178,7 +173,7 @@ func parseGovulncheckJSON(root, module string, raw []byte) ([]Finding, error) {
 			URL:      "https://pkg.go.dev/vuln/" + rule,
 		})
 	}
-	return findings, nil
+	return findings, cut
 }
 
 func reachableVuln(trace []struct {
@@ -249,20 +244,10 @@ func parseTidyDiff(module, diff string) []Finding {
 		Rule:     "mod-tidy",
 		Message:  msg,
 		URL:      "https://go.dev/ref/mod#go-mod-tidy",
-		Key:      findingKey("tidy", "mod-tidy", file, module+"\n"+normalizeTidyDiff(diff)),
+		// One key for the module, so a module that base left untidy never
+		// fails a pull request that changes its requirements.
+		Key: findingKey("tidy", "mod-tidy", module, ""),
 	}}
-}
-
-func normalizeTidyDiff(diff string) string {
-	var b strings.Builder
-	for _, line := range strings.Split(diff, "\n") {
-		if strings.HasPrefix(line, "+++") || strings.HasPrefix(line, "---") || strings.HasPrefix(line, "@@") || strings.HasPrefix(line, "diff ") || strings.HasPrefix(line, "index ") {
-			continue
-		}
-		b.WriteString(strings.TrimSpace(line))
-		b.WriteByte('\n')
-	}
-	return b.String()
 }
 
 func parseRaceOutput(root, module, pkg string, raw []byte) []Finding {
@@ -336,6 +321,18 @@ func framePos(root, module, row string) (string, int) {
 	}
 	n, _ := strconv.Atoi(m[2])
 	return moduleRel(root, module, m[1]), n
+}
+
+// testsCutShort reports whether some tests never ran, so a race in them would
+// not have been seen.
+func testsCutShort(raw []byte) bool {
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.HasPrefix(line, "panic: ") || strings.HasPrefix(line, "fatal error: ") ||
+			strings.HasSuffix(line, "[build failed]") || strings.HasSuffix(line, "[setup failed]") {
+			return true
+		}
+	}
+	return false
 }
 
 func skipNote(analyzer, reason string) string {
