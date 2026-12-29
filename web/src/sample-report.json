@@ -2,11 +2,11 @@
   "schema": 1,
   "tool": "allocwatch",
   "verdict": "fail",
-  "generatedAt": "2026-12-29T12:20:09Z",
+  "generatedAt": "2026-12-29T12:55:14Z",
   "meta": {
-    "baseSha": "5a12b62a301dad0c3e2c34b2f6aaa9e862ce2ca6",
-    "headSha": "de5698b5fde1d6c4f2b270358c24ad8602b6af75",
-    "goVersion": "go1.22.2",
+    "baseSha": "53371ef6ed17bdaf5c55b1734d34a17ae7e88adf",
+    "headSha": "d72b61a60051dd63cc77c654f810e86f07ea672a",
+    "goVersion": "go1.26.0",
     "count": 5,
     "benchtime": "200ms",
     "repoUrl": "",
@@ -29,24 +29,133 @@
       "status": "compared",
       "verdict": "regressed",
       "allocs": {
-        "base": 10,
-        "head": 16,
+        "base": 9,
+        "head": 15,
         "delta": 6,
-        "pct": 60,
+        "pct": 66.66666666666666,
         "failed": true
       },
       "bytes": {
-        "base": 1032,
-        "head": 1679,
-        "delta": 647,
-        "pct": 62.6937984496124,
+        "base": 1008,
+        "head": 1691,
+        "delta": 683,
+        "pct": 67.7579365079365,
         "failed": true
       },
       "ns": {
-        "base": 959.9,
-        "head": 4926,
-        "delta": 3966.1,
-        "pct": 413.17845608917594,
+        "base": 826.5,
+        "head": 3543,
+        "delta": 2716.5,
+        "pct": 328.67513611615243,
+        "failed": false
+      },
+      "sites": [
+        {
+          "function": "allocwatch/demo.Encode",
+          "allocs": 3
+        },
+        {
+          "function": "runtime.mallocgc",
+          "allocs": 1
+        },
+        {
+          "function": "encoding/json.Marshal",
+          "allocs": 1
+        },
+        {
+          "function": "fmt.Sprintf",
+          "allocs": 1
+        }
+      ],
+      "reproduce": "cd demo \u0026\u0026 go test '-run=^$' '-bench=^BenchmarkEncode$' -count=1 -benchtime=1000x -memprofilerate=1 -memprofile=alloc.pprof ."
+    },
+    {
+      "package": "allocwatch/server/internal/api",
+      "name": "BenchmarkUpload",
+      "dir": "server/internal/api",
+      "file": "server/internal/api/api_test.go",
+      "line": 517,
+      "status": "compared",
+      "verdict": "ok",
+      "allocs": {
+        "base": 443,
+        "head": 443,
+        "delta": 0,
+        "pct": 0,
+        "failed": false
+      },
+      "bytes": {
+        "base": 47422,
+        "head": 47463,
+        "delta": 41,
+        "pct": 0.08645776222006664,
+        "failed": false
+      },
+      "ns": {
+        "base": 162501,
+        "head": 156694,
+        "delta": -5807,
+        "pct": -3.573516470667873,
+        "failed": false
+      }
+    },
+    {
+      "package": "allocwatch/server/internal/report",
+      "name": "BenchmarkDecode",
+      "dir": "server/internal/report",
+      "file": "server/internal/report/report_test.go",
+      "line": 197,
+      "status": "compared",
+      "verdict": "ok",
+      "allocs": {
+        "base": 324,
+        "head": 324,
+        "delta": 0,
+        "pct": 0,
+        "failed": false
+      },
+      "bytes": {
+        "base": 32936,
+        "head": 32984,
+        "delta": 48,
+        "pct": 0.14573718727228566,
+        "failed": false
+      },
+      "ns": {
+        "base": 86581,
+        "head": 87731,
+        "delta": 1150,
+        "pct": 1.328235987110336,
+        "failed": false
+      }
+    },
+    {
+      "package": "allocwatch/server/internal/store",
+      "name": "BenchmarkHistory",
+      "dir": "server/internal/store",
+      "file": "server/internal/store/sqlite_test.go",
+      "line": 325,
+      "status": "compared",
+      "verdict": "ok",
+      "allocs": {
+        "base": 956,
+        "head": 956,
+        "delta": 0,
+        "pct": 0,
+        "failed": false
+      },
+      "bytes": {
+        "base": 36320,
+        "head": 36320,
+        "delta": 0,
+        "pct": 0,
+        "failed": false
+      },
+      "ns": {
+        "base": 204257,
+        "head": 207547,
+        "delta": 3290,
+        "pct": 1.6107159118169758,
         "failed": false
       }
     }
@@ -63,6 +172,54 @@
       "headStatus": "measured",
       "verdict": "leaked",
       "reason": ""
+    },
+    {
+      "package": "allocwatch/server",
+      "dir": "server",
+      "file": "",
+      "line": 0,
+      "baseDelta": 0,
+      "headDelta": 0,
+      "baseStatus": "measured",
+      "headStatus": "measured",
+      "verdict": "ok",
+      "reason": ""
+    },
+    {
+      "package": "allocwatch/server/internal/api",
+      "dir": "server/internal/api",
+      "file": "",
+      "line": 0,
+      "baseDelta": 0,
+      "headDelta": 0,
+      "baseStatus": "measured",
+      "headStatus": "measured",
+      "verdict": "ok",
+      "reason": ""
+    },
+    {
+      "package": "allocwatch/server/internal/report",
+      "dir": "server/internal/report",
+      "file": "",
+      "line": 0,
+      "baseDelta": 0,
+      "headDelta": 0,
+      "baseStatus": "measured",
+      "headStatus": "measured",
+      "verdict": "ok",
+      "reason": ""
+    },
+    {
+      "package": "allocwatch/server/internal/store",
+      "dir": "server/internal/store",
+      "file": "",
+      "line": 0,
+      "baseDelta": 0,
+      "headDelta": 0,
+      "baseStatus": "measured",
+      "headStatus": "measured",
+      "verdict": "ok",
+      "reason": ""
     }
   ],
   "skipped": [],
@@ -77,48 +234,46 @@
     "labUrl": "https://gofunc.xyz/lab",
     "steps": [
       {
-        "title": "Inspect allocations for BenchmarkEncode",
-        "cli": "gofunc inspect profiles/head-BenchmarkEncode.alloc.pprof",
+        "title": "Inspect head allocations for BenchmarkEncode",
+        "cli": "gofunc inspect /var/tmp/allocwatch-report/profiles/demo-BenchmarkEncode.head.alloc.pprof",
         "mcp": {
           "arguments": {
-            "path": "profiles/head-BenchmarkEncode.alloc.pprof"
+            "path": "/var/tmp/allocwatch-report/profiles/demo-BenchmarkEncode.head.alloc.pprof"
           },
           "tool": "inspect"
         },
-        "file": "profiles/head-BenchmarkEncode.alloc.pprof",
+        "file": "/var/tmp/allocwatch-report/profiles/demo-BenchmarkEncode.head.alloc.pprof",
         "openUrl": "https://gofunc.xyz/lab/profiles"
       },
       {
-        "title": "Compare the base allocation profile for BenchmarkEncode",
-        "cli": "gofunc inspect profiles/base-BenchmarkEncode.alloc.pprof",
+        "title": "Compare with base for BenchmarkEncode",
+        "cli": "gofunc inspect /var/tmp/allocwatch-report/profiles/demo-BenchmarkEncode.base.alloc.pprof",
         "mcp": {
           "arguments": {
-            "path": "profiles/base-BenchmarkEncode.alloc.pprof"
+            "path": "/var/tmp/allocwatch-report/profiles/demo-BenchmarkEncode.base.alloc.pprof"
           },
           "tool": "inspect"
         },
-        "file": "profiles/base-BenchmarkEncode.alloc.pprof",
+        "file": "/var/tmp/allocwatch-report/profiles/demo-BenchmarkEncode.base.alloc.pprof",
         "openUrl": "https://gofunc.xyz/lab/profiles"
       },
       {
         "title": "Trace the tests in allocwatch/demo",
-        "cli": "gofunc trace -dir demo -- go test . -count=1",
+        "cli": "gofunc trace -dir /tmp/allocwatch/demo -- go test .",
         "mcp": {
           "arguments": {
             "command": [
               "go",
               "test",
-              ".",
-              "-count=1"
+              "."
             ],
-            "dir": "demo",
-            "entry": ".",
+            "dir": "/tmp/allocwatch/demo",
             "mode": "trace"
           },
           "tool": "run"
         },
         "openUrl": "https://gofunc.xyz/lab/timeline",
-        "note": "Use this when a goroutine leak needs a wait reason and a stack. gofunc is not required for the check."
+        "note": "The trace lists goroutines that are still waiting when the tests end, with the line they stopped at."
       }
     ]
   }

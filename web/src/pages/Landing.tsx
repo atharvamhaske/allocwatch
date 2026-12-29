@@ -1,267 +1,378 @@
-import { useState } from "react";
-import { Button, ButtonLink } from "../components/button";
+import type { ReactNode } from "react";
+import { Arrow, ButtonLink } from "../components/button";
+import { MetricBars } from "../components/MetricBars";
+import { TrendChart } from "../components/TrendChart";
+import { Command, Section, VerdictLabel, Wordmark } from "../components/ui";
+import { formatChange, formatNumber } from "../lib/format";
+import { toReport } from "../lib/report";
+import { body, card, h2, kicker, link, section } from "../lib/styles";
 import { cn } from "../lib/utils";
+import history from "../sample-history.json";
+import sampleJSON from "../sample-report.json";
 
-const kicker = "text-[10px] uppercase tracking-[0.08em] text-kicker";
-const h2 =
-  "text-[27px] font-medium leading-[1.2] tracking-[-1.3px] text-ink sm:text-[34px]";
-const section = "border-t border-line px-5 py-10 sm:px-11 sm:py-[60px]";
-const link =
-  "text-ink transition-colors duration-150 ease-out hover:text-accent hover:underline hover:underline-offset-4";
+// Both files are real output: one run of the check, and the server's answer for
+// eight runs on the demo handler.
+const sample = toReport(sampleJSON);
+const regressed = sample.benchmarks.find((row) => row.verdict === "regressed");
+const leaked = sample.leaks.find((row) => row.verdict === "leaked");
+const trend = history.points.map((p) => ({ runId: p.runId, headSha: p.headSha, verdict: p.verdict, ...p.allocs }));
 
-const install = `cp -r /path/to/allocwatch/.chainguard /path/to/your-repo/
-cp -r /path/to/allocwatch/allocwatch /path/to/your-repo/`;
+const enter = "animate-fade-up motion-reduce:animate-fade";
 
-const faqs = [
+export function Landing() {
+  return (
+    <>
+      <Hero />
+      <How />
+      <Install />
+      <FollowUp />
+      <History />
+      <Questions />
+      <Footer />
+    </>
+  );
+}
+
+function Hero() {
+  return (
+    <section className="px-5 pb-10 pt-12 sm:px-11 sm:pb-[60px] sm:pt-16">
+      <div className="text-center">
+        <p className={cn(kicker, enter)}>Chainguard Check for Go</p>
+        <h1
+          className={cn(
+            "mt-4 text-balance font-display text-[clamp(36px,9vw,58px)] font-medium leading-[1.1] tracking-[-2px] text-ink [animation-delay:60ms]",
+            enter,
+          )}
+        >
+          Allocation regressions,{" "}
+          <span className="bg-[linear-gradient(theme(colors.mark),theme(colors.mark))] bg-[length:100%_72%] bg-[position:left_72%] bg-no-repeat">
+            caught
+          </span>{" "}
+          before merge.
+        </h1>
+        <p
+          className={cn(
+            "mx-auto mt-5 max-w-[540px] text-pretty text-[16px] leading-[1.8] text-muted [animation-delay:120ms]",
+            enter,
+          )}
+        >
+          AllocWatch runs your Go benchmarks on the base commit and on the pull request. If they allocate more, or a
+          test leaves a goroutine running, the check fails and names the line.
+        </p>
+        <div
+          className={cn(
+            "mx-auto mt-7 grid max-w-[440px] gap-3 [animation-delay:180ms] sm:flex sm:justify-center",
+            enter,
+          )}
+        >
+          <ButtonLink href="#install">
+            Add it to your repo
+            <Arrow />
+          </ButtonLink>
+          <ButtonLink href="#/report?sample=1" variant="secondary">
+            See a failed report
+          </ButtonLink>
+        </div>
+      </div>
+      <ResultCard className={cn("mt-12 [animation-delay:240ms]", enter)} />
+    </section>
+  );
+}
+
+function ResultCard({ className }: { className?: string }) {
+  if (!regressed || !leaked) return null;
+  return (
+    <figure className={className}>
+      <div className={cn(card, "overflow-hidden")}>
+        <div className="flex items-center justify-between gap-4 border-b border-line px-5 py-3 font-mono text-[12px] sm:px-6">
+          <span className="min-w-0 truncate text-ink">{regressed.name}</span>
+          <VerdictLabel verdict="regressed" />
+        </div>
+        <div className="grid gap-6 px-5 py-5 sm:grid-cols-2 sm:gap-10 sm:px-6 sm:py-6">
+          <MetricBars label="allocs/op" metric={regressed.allocs} />
+          <MetricBars label="B/op" metric={regressed.bytes} />
+        </div>
+        <dl className="border-t border-line px-5 py-3 text-[13px] sm:px-6">
+          <Finding place={`${regressed.file}:${regressed.line}`}>allocates more</Finding>
+          <Finding place={`${leaked.file}:${leaked.line}`}>
+            leaves {leaked.headDelta} goroutine{leaked.headDelta === 1 ? "" : "s"} running
+          </Finding>
+        </dl>
+      </div>
+      <figcaption className="mt-3 text-center text-[13px] leading-[1.6] text-faint">
+        A real run on the demo in this repo. The pull request adds a copy, a Sprintf, and a goroutine that never ends.
+      </figcaption>
+    </figure>
+  );
+}
+
+function Finding({ place, children }: { place: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-col py-1.5 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
+      <dt className="font-mono text-[12.5px] text-ink">{place}</dt>
+      <dd className="text-muted">{children}</dd>
+    </div>
+  );
+}
+
+const steps = [
+  [
+    "Find",
+    "It looks for benchmarks in every Go module in the repo. If there are none, it says so and passes.",
+  ],
+  [
+    "Run",
+    "It runs them on both commits, on the same machine, and takes the median of five runs for each.",
+  ],
+  [
+    "Decide",
+    "It fails on a rise that clears both gates, or on a goroutine that the base commit does not leave behind.",
+  ],
+];
+
+// The defaults from .chainguard/ci.yaml, applied to a few cases.
+const gate = {
+  "allocs/op": { pct: 10, min: 1 },
+  "B/op": { pct: 10, min: 64 },
+};
+const cases: { unit: keyof typeof gate; base: number; head: number; why: string }[] = [
+  { unit: "allocs/op", base: 9, head: 10, why: "Past both gates" },
+  { unit: "allocs/op", base: 400, head: 420, why: "Under 10%" },
+  { unit: "B/op", base: 120, head: 160, why: "Under 64 bytes" },
+  { unit: "allocs/op", base: 0, head: 1, why: "Zero is a promise" },
+];
+
+function fails({ unit, base, head }: (typeof cases)[number]): boolean {
+  const { pct, min } = gate[unit];
+  return head - base >= min && (base === 0 || ((head - base) / base) * 100 > pct);
+}
+
+function How() {
+  return (
+    <Section
+      id="how"
+      label="How it works"
+      title="Counts decide."
+      accent="Time never does."
+      intro="A shared runner makes ns/op jump around, so the report shows it and the check ignores it. Allocation counts barely move between runs, so a rise in them is worth stopping for."
+    >
+      <ol className="mt-9 grid gap-7 sm:grid-cols-3 sm:gap-8">
+        {steps.map(([title, text], i) => (
+          <li key={title} className="border-t border-line pt-6">
+            <h3 className="text-[16px] font-medium text-ink">
+              <span className="mr-2 font-mono text-[13px] text-accent-dark">{i + 1}</span>
+              {title}
+            </h3>
+            <p className="mt-2 text-pretty text-[14px] leading-[1.7] text-muted">{text}</p>
+          </li>
+        ))}
+      </ol>
+      <h3 className="mt-12 text-[16px] font-medium text-ink">A rise has to clear a percentage and a minimum</h3>
+      <ul className="mt-4 border-b border-line text-[13px]">
+        {cases.map((c) => (
+          <li
+            key={`${c.unit} ${c.base}`}
+            className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 gap-y-0.5 border-t border-line py-3 sm:grid-cols-[minmax(0,1fr)_88px_minmax(0,1fr)_64px]"
+          >
+            <span className="font-mono tabular-nums text-ink">
+              {formatNumber(c.base)} → {formatNumber(c.head)} <span className="text-faint">{c.unit}</span>
+            </span>
+            <span className="text-right font-mono tabular-nums text-faint sm:text-left">
+              {formatChange({ ...c, pct: null })}
+            </span>
+            <span className="text-muted">{c.why}</span>
+            <VerdictLabel verdict={fails(c) ? "fail" : "pass"} className="justify-self-end sm:justify-self-start" />
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+}
+
+const installSteps = [
   {
-    q: "Does AllocWatch fail a pull request because a benchmark got slower?",
-    a: "No. ns/op is shown in the report. The check fails only when allocs/op or B/op rise past the threshold, or when tests leave extra goroutines behind.",
+    title: "Copy two folders",
+    text: "Run this from a clone of AllocWatch. If your repo already has a .chainguard/ci.yaml, add the allocwatch check to it by hand instead.",
+    command: "cp -r .chainguard allocwatch /path/to/your-repo/",
   },
   {
-    q: "What happens if the repo has no benchmarks?",
-    a: "The check prints Skipped and exits 0. It still writes a skipped report.",
+    title: "Check the config",
+    text: "The Chainguard CLI reads it and lists the check. There is nothing to fill in.",
+    command: "chainctl checks validate .",
   },
   {
-    q: "Do I need gofunc?",
-    a: "No. The check passes or fails without it. When a benchmark regresses, the report includes the gofunc command and MCP call you can run to inspect the allocation profile.",
-  },
-  {
-    q: "Where does the report open?",
-    a: "The check writes report.json and a single-file report.html. Open the HTML file, or drop the JSON on the report page. Nothing is uploaded.",
-  },
-  {
-    q: "Can I change the threshold?",
-    a: "Yes. Set ALLOCWATCH_ALLOCS_PCT, ALLOCWATCH_ALLOCS_MIN, ALLOCWATCH_BYTES_PCT, ALLOCWATCH_BYTES_MIN, and ALLOCWATCH_GOROUTINE_SLACK in the check vars.",
+    title: "Try it before you push",
+    text: "Compares your last commit with the one before it. Both have to be committed.",
+    command: "CHAINGUARD_BASE_REVISION=$(git rev-parse HEAD^) bash allocwatch/run.sh",
   },
 ];
 
-export function Landing() {
-  const [copied, setCopied] = useState(false);
-
-  async function copyInstall() {
-    try {
-      await navigator.clipboard.writeText(install);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1600);
-    } catch {
-      setCopied(false);
-    }
-  }
-
+function Install() {
   return (
-    <div className="min-h-screen bg-canvas px-3 sm:px-8">
-      <div className="mx-auto min-h-screen max-w-[800px] border-x border-line">
-        <header className="flex h-16 items-center justify-between border-b border-line px-5 sm:h-[72px] sm:px-11">
-          <a href="#/" className="font-display text-[15px] tracking-[-0.4px] text-ink">
-            AllocWatch
-          </a>
-          <nav className="flex items-center gap-4 text-[13px]">
-            <a href="#how" className={cn(link, "hidden sm:inline")}>
-              How it works
-            </a>
-            <ButtonLink href="#/report" size="sm">
-              Open a report
-            </ButtonLink>
-          </nav>
-        </header>
-
-        <section className="px-5 pb-10 pt-12 text-center sm:px-11 sm:pt-16">
-          <p className={cn(kicker, "animate-fade-up motion-reduce:animate-none")}>
-            Chainguard Check for Go
-          </p>
-          <h1 className="mt-4 animate-fade-up font-display text-[clamp(36px,9vw,58px)] font-medium leading-[1.1] tracking-[-2px] text-ink [animation-delay:60ms] motion-reduce:animate-none">
-            Allocation regressions,{" "}
-            <span className="bg-[linear-gradient(theme(colors.mark),theme(colors.mark))] bg-[length:100%_72%] bg-[position:left_72%] bg-no-repeat">
-              caught
-            </span>{" "}
-            before merge.
-          </h1>
-          <p className="mx-auto mt-5 max-w-[540px] animate-fade-up text-[16px] leading-[1.8] text-muted [animation-delay:120ms] motion-reduce:animate-none">
-            You run the benchmarks already in the repo on the base commit and on
-            the pull request. AllocWatch fails the check when allocs/op or B/op
-            rise past your threshold, or when tests leave goroutines behind.
-          </p>
-          <div className="mx-auto mt-7 grid max-w-[440px] animate-fade-up gap-2.5 [animation-delay:180ms] motion-reduce:animate-none sm:flex sm:justify-center">
-            <ButtonLink href="#/report">
-              Open the sample report
-              <span className="transition-transform duration-150 ease-out group-hover:translate-x-[3px] motion-reduce:transition-none">
-                →
-              </span>
-            </ButtonLink>
-            <ButtonLink href="#install" variant="secondary">
-              Copy the install
-            </ButtonLink>
-          </div>
-        </section>
-
-        <section className={section}>
-          <p className={kicker}>Sample fail</p>
-          <h2 className={cn(h2, "mt-3")}>One benchmark. One leftover goroutine.</h2>
-          <p className="mt-3 text-[15px] leading-[1.8] text-muted">
-            The demo handler gained an extra allocation and a goroutine that
-            never returns. The report names the file, the line, and the change.
-          </p>
-          <div className="mt-6 border border-line bg-paper">
-            <div className="flex items-center justify-between border-b border-line px-4 py-3">
-              <span className="font-mono text-[12px] text-faint">report.json</span>
-              <span className="text-[12px] text-accent">fail</span>
-            </div>
-            <div className="hidden overflow-x-auto sm:block">
-              <table className="w-full text-left text-[13px]">
-                <thead>
-                  <tr className="border-b border-line text-faint">
-                    <th className="px-4 py-2 font-medium">Benchmark</th>
-                    <th className="px-4 py-2 font-medium">allocs/op</th>
-                    <th className="px-4 py-2 font-medium">B/op</th>
-                    <th className="px-4 py-2 font-medium">Verdict</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr className="text-ink">
-                    <td className="px-4 py-3 font-mono">BenchmarkEncode</td>
-                    <td className="px-4 py-3">10 → 16</td>
-                    <td className="px-4 py-3">1032 → 1679</td>
-                    <td className="px-4 py-3 text-accent">regressed</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-            <div className="px-4 py-3 text-[13px] sm:hidden">
-              <p className="font-mono text-ink">BenchmarkEncode</p>
-              <p className="mt-1 text-muted">allocs/op 10 → 16</p>
-              <p className="text-muted">B/op 1032 → 1679</p>
-              <p className="text-accent">regressed</p>
-            </div>
-            <p className="border-t border-line px-4 py-3 font-mono text-[12px] text-muted">
-              demo/handler.go:22 leftover goroutines 0 → 1
-            </p>
-          </div>
-        </section>
-
-        <section id="how" className={section}>
-          <p className={kicker}>How it works</p>
-          <h2 className={cn(h2, "mt-3")}>Base, head, then a verdict.</h2>
-          <div className="mt-8 grid gap-8 sm:grid-cols-3">
-            {[
-              [
-                "01",
-                "Find the benchmarks",
-                "AllocWatch scans every Go module. If there are none, it skips and passes.",
-              ],
-              [
-                "02",
-                "Run both revisions",
-                "It checks out the base commit, runs go test -benchmem, and takes the median.",
-              ],
-              [
-                "03",
-                "Fail on the rise",
-                "A rise must clear both the percent gate and the absolute gate. Timing is shown and ignored.",
-              ],
-            ].map(([n, title, body]) => (
-              <div key={n} className="border-t border-line pt-6">
-                <p className="font-mono text-[12px] text-accent">{n}</p>
-                <h3 className="mt-2 text-[16px] font-medium text-ink">{title}</h3>
-                <p className="mt-2 text-[14px] leading-[1.7] text-muted">{body}</p>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        <section id="install" className={section}>
-          <p className={kicker}>Install</p>
-          <h2 className={cn(h2, "mt-3")}>Copy two folders. Keep the defaults.</h2>
-          <p className="mt-3 text-[15px] leading-[1.8] text-muted">
-            Chainguard Checks only allows config under .chainguard. The runner
-            lives beside that folder.
-          </p>
-          <div className="mt-6 border border-line bg-paper">
-            <div className="flex items-center justify-between border-b border-line px-4 py-2">
-              <span className="font-mono text-[12px] text-faint">shell</span>
-              <Button type="button" size="sm" variant="secondary" onClick={copyInstall}>
-                {copied ? "Copied" : "Copy"}
-              </Button>
-            </div>
-            <pre className="overflow-x-auto px-4 py-4 font-mono text-[13px] leading-[1.7] text-ink">
-              {install}
-            </pre>
-          </div>
-        </section>
-
-        <section className={section}>
-          <p className={kicker}>gofunc</p>
-          <h2 className={cn(h2, "mt-3")}>When the check fails, inspect the profile.</h2>
-          <p className="mt-3 text-[15px] leading-[1.8] text-muted">
-            AllocWatch saves an allocation profile for a regressed benchmark when
-            it can. The report then gives you the exact command. gofunc is
-            optional. The check does not need it to pass or fail.
-          </p>
-          <pre className="mt-6 overflow-x-auto border border-line bg-paper px-4 py-4 font-mono text-[13px] leading-[1.7] text-ink">
-            gofunc inspect head-BenchmarkEncode.alloc.pprof
-          </pre>
-          <p className="mt-4 text-[14px] leading-[1.7] text-muted">
-            A coding agent with the gofunc MCP server can call inspect on that
-            file, or run a trace of the package tests. Open the profile in the{" "}
-            <a className={link} href="https://gofunc.xyz/lab/profiles">
-              gofunc profile viewer
-            </a>
-            .
-          </p>
-        </section>
-
-        <section className={section}>
-          <p className={kicker}>Questions</p>
-          <h2 className={cn(h2, "mt-3")}>Before you turn it on.</h2>
-          <div className="mt-8">
-            {faqs.map((item) => (
-              <div key={item.q} className="border-t border-line py-5">
-                <h3 className="text-[16px] font-medium text-ink">{item.q}</h3>
-                <p className="mt-2 text-[14px] leading-[1.7] text-muted">{item.a}</p>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        <footer className="border-t border-line px-5 py-10 sm:px-11 sm:py-[60px]">
-          <p className="text-[16px] leading-[1.8] text-muted">
-            Drop a report on the next page, or copy the check into the repo you
-            want to guard.
-          </p>
-          <div className="mt-8 grid gap-8 sm:grid-cols-3">
+    <Section id="install" label="Install" title="Copy it in." accent="Keep the defaults.">
+      <ol className="mt-9 grid gap-9">
+        {installSteps.map((step, i) => (
+          <li key={step.title} className="grid min-w-0 gap-4 border-t border-line pt-6 sm:grid-cols-[220px_minmax(0,1fr)] sm:gap-8">
             <div>
-              <p className={kicker}>Product</p>
-              <div className="mt-3 flex flex-col gap-2 text-[14px]">
-                <a className={link} href="#/report">
-                  Report
-                </a>
-                <a className={link} href="#install">
-                  Install
-                </a>
-              </div>
+              <h3 className="text-[16px] font-medium text-ink">
+                <span className="mr-2 font-mono text-[13px] text-accent-dark">{i + 1}</span>
+                {step.title}
+              </h3>
+              <p className="mt-2 text-pretty text-[14px] leading-[1.7] text-muted">{step.text}</p>
             </div>
-            <div>
-              <p className={kicker}>Follow up</p>
-              <div className="mt-3 flex flex-col gap-2 text-[14px]">
-                <a className={link} href="https://gofunc.xyz/lab/profiles">
-                  gofunc profiles
-                </a>
-                <a className={link} href="https://gofunc.xyz/mcp">
-                  gofunc MCP
-                </a>
-              </div>
-            </div>
-            <div>
-              <p className={kicker}>Check</p>
-              <p className="mt-3 text-[14px] leading-[1.7] text-muted">
-                allocs/op, B/op, and leftover goroutines. ns/op stays on the page.
-              </p>
-            </div>
-          </div>
-          <p className="mt-12 font-display text-[clamp(42px,12vw,84px)] leading-none tracking-[-3px] text-ink">
-            Alloc<span className="text-accent">W</span>atch
-          </p>
-        </footer>
+            <Command className="self-start" title="Terminal" text={step.command} />
+          </li>
+        ))}
+      </ol>
+    </Section>
+  );
+}
+
+function FollowUp() {
+  if (!regressed) return null;
+  return (
+    <Section
+      label="After a failure"
+      title="It names the function,"
+      accent="not only the benchmark."
+      intro="The check profiles a regressed benchmark on both commits and subtracts one from the other. What is left is the new allocations, by function."
+    >
+      <ul className="mt-8 border-b border-line font-mono text-[12.5px]">
+        {regressed.sites.map((site) => (
+          <li key={site.function} className="grid grid-cols-[34px_minmax(0,1fr)] gap-2 border-t border-line py-2.5">
+            <span className="tabular-nums text-accent-dark">+{site.allocs}</span>
+            <span className="break-words text-ink">{site.function}</span>
+          </li>
+        ))}
+      </ul>
+      <Command className="mt-7" title="Profile it on your machine" text={regressed.reproduce} />
+      <p className={cn(body, "mt-5 text-[14px]")}>
+        Then read the profile with <code className="font-mono text-[13px] text-ink">go tool pprof</code>, or with{" "}
+        <a className={cn(link, "underline")} href="https://gofunc.xyz">
+          gofunc
+        </a>
+        . If you use gofunc, the report also has the command and the MCP call that a coding agent needs. The check
+        never requires it.
+      </p>
+    </Section>
+  );
+}
+
+function History() {
+  return (
+    <Section
+      label="History, if you want it"
+      title="One run tells you what broke."
+      accent="Eight show you when."
+      intro="Run the small Go server and the check sends each report to it. SQLite keeps the runs, and this same page draws them."
+    >
+      <div className={cn(card, "mt-8 px-4 pb-4 pt-3 sm:px-6 sm:pb-5 sm:pt-4")}>
+        <TrendChart points={trend} unit="allocs/op" />
       </div>
-    </div>
+      <p className="mt-3 text-[13px] leading-[1.6] text-faint">
+        {history.benchmark} over eight commits to the demo handler. Orange runs failed the check.
+      </p>
+      <Command className="mt-7" title="Start the server" text="docker compose up --build" />
+      <p className={cn(body, "mt-5 text-[14px]")}>
+        The upload is off until you set an address and a token.{" "}
+        <a className={cn(link, "underline")} href="#/history">
+          Open the history page
+        </a>
+      </p>
+    </Section>
+  );
+}
+
+const questions = [
+  {
+    q: "Will it block a pull request that is only slower?",
+    a: "No. ns/op is in the report and never changes the result.",
+  },
+  {
+    q: "What if the repo has no benchmarks?",
+    a: "The check says it skipped and passes. The goroutine check only runs in repos that have benchmarks.",
+  },
+  {
+    q: "Can I loosen it?",
+    a: "Yes. The percentages, the minimums, and the number of goroutines a test may leave are variables at the top of .chainguard/ci.yaml. Set advisory: true to report without blocking.",
+  },
+  {
+    q: "Does my code go anywhere?",
+    a: "No. The check may only reach the Go module proxy and checksum database. The report page reads the file in your browser. Reports leave the check only if you run a server and allow its host.",
+  },
+];
+
+function Questions() {
+  return (
+    <section className={section}>
+      <h2 className={h2}>Before you turn it on</h2>
+      <dl className="mt-8 grid gap-7 sm:grid-cols-2 sm:gap-x-8 sm:gap-y-9">
+        {questions.map((item) => (
+          <div key={item.q} className="border-t border-line pt-6">
+            <dt className="text-[16px] font-medium leading-[1.4] text-ink">{item.q}</dt>
+            <dd className="mt-2 text-pretty text-[14px] leading-[1.7] text-muted">{item.a}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
+const footerLinks = [
+  {
+    title: "AllocWatch",
+    links: [
+      ["How it works", "#how"],
+      ["Install", "#install"],
+      ["Report", "#/report"],
+      ["History", "#/history"],
+    ],
+  },
+  {
+    title: "Elsewhere",
+    links: [
+      ["gofunc", "https://gofunc.xyz"],
+      ["Chainguard Checks", "https://www.chainguard.dev/docs/chainguard/checks"],
+    ],
+  },
+];
+
+function Footer() {
+  return (
+    <footer className="overflow-hidden border-t border-line px-5 pt-10 sm:px-11 sm:pt-[60px]">
+      <div className="grid gap-10 sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-16">
+        <div>
+          <p className={h2}>
+            Your next pull request
+            <span className="block text-accent">could be the first one checked.</span>
+          </p>
+          <ButtonLink href="#install" variant="secondary" size="sm" className="mt-6">
+            Add it to your repo
+          </ButtonLink>
+        </div>
+        <div className="flex gap-12">
+          {footerLinks.map((group) => (
+            <div key={group.title}>
+              <p className={kicker}>{group.title}</p>
+              <ul className="mt-3 grid text-[14px]">
+                {group.links.map(([label, href]) => (
+                  <li key={href}>
+                    <a className={cn(link, "inline-block py-1.5")} href={href}>
+                      {label}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      </div>
+      <p aria-hidden className="mt-14 text-center">
+        <Wordmark className="text-[clamp(44px,15.4vw,124px)] leading-none tracking-[-0.07em]" />
+      </p>
+      <p className="mt-6 border-t border-line py-5 text-[12px] text-faint">
+        MIT license. Made by Atharva Mhaske.
+      </p>
+    </footer>
   );
 }
