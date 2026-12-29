@@ -16,7 +16,7 @@ This is an early prototype for the WeMakeDevs Checkmate hackathon.
 4. Runs `go test -bench=. -benchmem -count=5` on base and head, and takes the median of each benchmark.
 5. Runs the package tests with a small injected `TestMain` that counts leftover goroutines.
 6. Profiles up to ten regressed benchmarks on both commits and lists the functions that allocate more.
-7. Runs `go vet`, staticcheck, govulncheck, a `go mod tidy` diff, and `go test -race` on base and head. A finding fails only when its stable key is new on head.
+7. Runs `go vet`, staticcheck, govulncheck, a `go mod tidy` diff, and `go test -race` on base and head. A finding fails only when base finished the same analyzer and does not have it.
 8. Prints one line per regression, a base and head table, annotations, and what to do next.
 
 Timing (`ns/op`) is in the report and never decides the result. Allocation counts are stable enough for a required check. Timing on a shared VM is not.
@@ -51,12 +51,12 @@ The defaults need no edits. These are the variables in `.chainguard/ci.yaml` if 
 | `ALLOCWATCH_STATICCHECK` | `1` | Run staticcheck 2026.2.2 (`v0.8.2`). Set `0` to skip. |
 | `ALLOCWATCH_GOVULNCHECK` | `1` | Run govulncheck `v1.11.0` and keep reachable vulnerabilities only. Set `0` to skip. |
 | `ALLOCWATCH_TIDY` | `1` | Fail when `go mod tidy` would change `go.mod` or `go.sum` and base was tidy. Set `0` to skip. |
-| `ALLOCWATCH_RACE` | `1` | Run `go test -race`. Needs a C compiler. Set `0` to skip. |
+| `ALLOCWATCH_RACE` | `1` | Run `go test -race`. Needs a C compiler. A race that only head shows is looked for on base up to three times. Set `0` to skip. |
 | `ALLOCWATCH_STATIC_BUDGET` | `8m` | Time allowed for the static analysis stage. |
 | `ALLOCWATCH_OUT` | `/var/tmp/allocwatch-report` | Where the report files go. |
 | `ALLOCWATCH_REPO_URL` | unset | An `https` repository URL, so the report can link to lines. |
 
-If an analyzer is missing or cannot run, the log prints a `Skipped:` line and the check does not fail for that reason.
+If an analyzer is missing or cannot run, the log prints a `Skipped:` line and the check does not fail for that reason. The same goes for base: if an analyzer runs out of time there, or base does not compile, its findings on head are counted as not compared and do not fail. Raise `ALLOCWATCH_STATIC_BUDGET` if you see that often.
 
 The check may reach `proxy.golang.org`, `sum.golang.org`, and `vuln.go.dev`. The first two fetch modules and the pinned analyzers. `vuln.go.dev` is the Go vulnerability database that govulncheck reads. A module with a `vendor/` directory builds from it. A fully vendored repo still needs `vuln.go.dev` unless govulncheck is turned off.
 

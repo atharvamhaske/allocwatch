@@ -50,11 +50,16 @@ Each finding has:
 | `rule` | string | Check id, such as `printf`, `SA4006`, or `GO-2021-0113`. |
 | `message` | string | What the tool reported. |
 | `url` | string | An `https` page for the rule, or empty. |
-| `status` | string | `new` if the stable key was absent on base, otherwise `existing`. |
+| `status` | string | `new` if base was fully analyzed and does not have the finding, otherwise `existing`. |
 
 The stable key is the analyzer, the rule, the file, and the message with line numbers and addresses removed. A finding that only moved keeps `existing` and does not fail the check. Only `new` findings fail.
 
-A missing or broken analyzer is listed in `skipped` with a reason that starts with `Skipped:`. That never fails the check.
+Two analyzers are matched differently:
+
+- `race`: by the file and function of the two accesses. The race detector does not report the same pair on every run, so a race is `existing` when base has a race at either place. A second race inside a function that already races on base is therefore not reported as new.
+- `tidy`: one finding per module. A module that base left untidy stays `existing` even when the pull request changes its requirements.
+
+A missing or broken analyzer is listed in `skipped` with a reason that starts with `Skipped:`. That never fails the check. If an analyzer did not finish on base, head findings that base might also have are left out of `findings`, and the reason says how many: `Skipped: vet: 2 findings not compared, because base did not finish: some packages did not compile`.
 
 ## gofunc
 
