@@ -1,6 +1,6 @@
 # AllocWatch
 
-AllocWatch is a check for Go repositories, built to run on Chainguard® Checks. On every pull request it runs the repo's benchmarks on the base commit and on the pull request. It fails if `allocs/op` or `B/op` rise past a threshold, or if tests leave extra goroutines behind.
+AllocWatch is a check for Go repositories, built to run on Chainguard® Checks. On every pull request it runs the repo's benchmarks on the base commit and on the pull request. It fails if `allocs/op` or `B/op` rise past a threshold, or if tests leave extra goroutines behind. It also runs static analysis on both commits and fails only on findings the pull request introduces. Allocations stay the headline.
 
 The check is named `allocwatch`. On a pull request it shows up as `presubmit / ci / allocwatch`.
 
@@ -11,12 +11,13 @@ This is an early prototype for the WeMakeDevs Checkmate hackathon.
 ## What it does
 
 1. Builds the comparer in `allocwatch/`. It uses only the standard library.
-2. Looks for Go modules and `Benchmark` functions. If there are none, it prints `Skipped` and passes.
+2. Looks for Go modules. If there are none, it prints `Skipped` and passes.
 3. Checks out `CHAINGUARD_BASE_REVISION` in a git worktree.
 4. Runs `go test -bench=. -benchmem -count=5` on base and head, and takes the median of each benchmark.
 5. Runs the package tests with a small injected `TestMain` that counts leftover goroutines.
 6. Profiles up to ten regressed benchmarks on both commits and lists the functions that allocate more.
-7. Prints one line per regression, a base and head table, annotations, and what to do next.
+7. Runs `go vet`, staticcheck, govulncheck, a `go mod tidy` diff, and `go test -race` on base and head. A finding fails only when its stable key is new on head.
+8. Prints one line per regression, a base and head table, annotations, and what to do next.
 
 Timing (`ns/op`) is in the report and never decides the result. Allocation counts are stable enough for a required check. Timing on a shared VM is not.
 
@@ -46,10 +47,18 @@ The defaults need no edits. These are the variables in `.chainguard/ci.yaml` if 
 | `ALLOCWATCH_ALLOCS_PCT`, `ALLOCWATCH_ALLOCS_MIN` | `10`, `1` | `allocs/op` gate. A rise fails when it is over the percentage and at least the minimum. |
 | `ALLOCWATCH_BYTES_PCT`, `ALLOCWATCH_BYTES_MIN` | `10`, `64` | `B/op` gate, with the same rule. |
 | `ALLOCWATCH_GOROUTINE_SLACK` | `0` | Extra leftover goroutines to allow. |
+| `ALLOCWATCH_VET` | `1` | Run `go vet`. Set `0` to skip. |
+| `ALLOCWATCH_STATICCHECK` | `1` | Run staticcheck 2026.2.2 (`v0.8.2`). Set `0` to skip. |
+| `ALLOCWATCH_GOVULNCHECK` | `1` | Run govulncheck `v1.11.0` and keep reachable vulnerabilities only. Set `0` to skip. |
+| `ALLOCWATCH_TIDY` | `1` | Fail when `go mod tidy` would change `go.mod` or `go.sum` and base was tidy. Set `0` to skip. |
+| `ALLOCWATCH_RACE` | `1` | Run `go test -race`. Needs a C compiler. Set `0` to skip. |
+| `ALLOCWATCH_STATIC_BUDGET` | `8m` | Time allowed for the static analysis stage. |
 | `ALLOCWATCH_OUT` | `/var/tmp/allocwatch-report` | Where the report files go. |
 | `ALLOCWATCH_REPO_URL` | unset | An `https` repository URL, so the report can link to lines. |
 
-The check may only reach `proxy.golang.org` and `sum.golang.org`. A module with a `vendor/` directory builds from it, so a fully vendored repo can drop both.
+If an analyzer is missing or cannot run, the log prints a `Skipped:` line and the check does not fail for that reason.
+
+The check may reach `proxy.golang.org`, `sum.golang.org`, and `vuln.go.dev`. The first two fetch modules and the pinned analyzers. `vuln.go.dev` is the Go vulnerability database that govulncheck reads. A module with a `vendor/` directory builds from it. A fully vendored repo still needs `vuln.go.dev` unless govulncheck is turned off.
 
 ## Sample output
 
@@ -163,6 +172,7 @@ checks:
       egress:
         - proxy.golang.org
         - sum.golang.org
+        - vuln.go.dev
         - allocwatch.example.com
       policy: deny
 ```
@@ -181,7 +191,7 @@ checks:
 | `GET /api/v1/repos/{owner}/{name}/history?package=&benchmark=&limit=` | `allocs/op` and `B/op` of one benchmark for each run, oldest first. |
 | `GET /healthz` | `200` when the database answers. |
 
-An upload needs `Authorization: Bearer <token>` and `Content-Type: application/json`. Errors are `401` for the token, `413` over 2 MiB, `415` for another content type, and `422` when the report does not match schema 1.
+An upload needs `Authorization: Bearer <token>` and `Content-Type: application/json`. Errors are `401` for the token, `413` over 2 MiB, `415` for another content type, and `422` when the report does not match schema 1 or schema 2.
 
 ### Run it without Docker
 
@@ -251,9 +261,24 @@ go func() {
 
 The test still passes. AllocWatch fails on the allocations and on the goroutine.
 
+To plant a static analysis failure, add this to `Encode` instead, and leave the allocations alone:
+
+```go
+fmt.Printf("%d", p.Name)
+```
+
+Or add a reachable vulnerable dependency:
+
+```bash
+cd demo
+go get golang.org/x/text@v0.3.5
+```
+
+and call `language.Parse` from `Encode`. govulncheck reports `GO-2021-0113`. Restore `demo/` before you commit, or the check on this repository will fail.
+
 ## Limitations
 
-- Repositories without benchmarks are skipped, even when they have tests.
+- Repositories without Go modules are skipped. A module with no benchmarks still gets static analysis.
 - A benchmark on only one side is reported and does not fail the check.
 - Packages are matched by directory. A moved package looks like a removal and an addition.
 - History mixes runs from pull requests and from `main`, because the report has no branch.
@@ -265,6 +290,7 @@ The test still passes. AllocWatch fails on the allocations and on the goroutine.
 
 ```bash
 (cd allocwatch && go test ./...)
+(cd allocwatch && go test -race ./...)
 (cd server && go test ./...)
 (cd web && npm run lint && npm run build)
 chainctl checks validate .
