@@ -82,7 +82,7 @@ export function HistoryPage() {
                   focusRing,
                 )}
               >
-                <span className="min-w-0 break-words font-mono text-[14px] text-ink underline-offset-4 transition-colors duration-150 ease-out group-hover:text-accent-dark group-hover:underline">
+                <span className="min-w-0 break-words font-mono text-[14px] text-ink underline-offset-4 transition-colors duration-150 ease-out group-hover:text-accent group-hover:underline">
                   {repo.name}
                 </span>
                 <span className="flex shrink-0 items-baseline gap-5 text-[13px] text-faint">
@@ -239,8 +239,8 @@ function Trend({ repo, benchmarks }: { repo: string; benchmarks: Benchmark[] }) 
             hrefFor={(id) => runHref(repo, id)}
           />
           <p className="mt-4 text-[13px] leading-[1.6] text-faint">
-            Each point is the head commit of one run, in the order the server received them. Orange points failed the
-            check.
+            Each point is the head commit of one run, in the order the server received them. The filled points
+            failed the check.
           </p>
         </div>
       )}
@@ -277,7 +277,7 @@ function Runs({ repo, first }: { repo: string; first: RunPage }) {
                 focusRing,
               )}
             >
-              <span className="font-mono text-ink underline-offset-4 transition-colors duration-150 ease-out group-hover:text-accent-dark group-hover:underline">
+              <span className="font-mono text-ink underline-offset-4 transition-colors duration-150 ease-out group-hover:text-accent group-hover:underline">
                 Run {run.id}
               </span>
               <VerdictLabel verdict={run.verdict} className="justify-self-end sm:order-last" />

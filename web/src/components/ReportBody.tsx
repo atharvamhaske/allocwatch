@@ -129,7 +129,7 @@ function Regression({ report, row }: { report: Report; row: BenchRow }) {
                 key={site.function}
                 className="grid grid-cols-[34px_minmax(0,1fr)] gap-2 border-t border-line py-2 font-mono text-[12.5px]"
               >
-                <span className="tabular-nums text-accent-dark">+{site.allocs}</span>
+                <span className="tabular-nums text-accent">+{site.allocs}</span>
                 <span className="break-words text-ink">{site.function}</span>
               </li>
             ))}
@@ -264,7 +264,7 @@ function Change({ metric }: { metric: Metric }) {
       {change ? (
         <>
           {formatNumber(metric.base)} → {formatNumber(metric.head)}
-          <span className={cn("ml-1.5 sm:ml-0 sm:block sm:text-[12px]", metric.failed ? "text-accent-dark" : "text-faint")}>
+          <span className={cn("ml-1.5 sm:ml-0 sm:block sm:text-[12px]", metric.failed ? "text-accent" : "text-faint")}>
             {change}
           </span>
         </>

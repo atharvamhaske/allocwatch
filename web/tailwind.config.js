@@ -1,3 +1,5 @@
+const shade = (percent) => `color-mix(in srgb, var(--ink) ${percent}%, transparent)`;
+
 /** @type {import('tailwindcss').Config} */
 export default {
   content: ["./index.html", "./src/**/*.{ts,tsx}"],
@@ -7,25 +9,39 @@ export default {
   theme: {
     extend: {
       colors: {
-        canvas: "#FAFAFA",
-        paper: "#FFFFFF",
-        ink: "#232323",
-        muted: "#666666",
-        faint: "#737373",
-        line: "#E5E5E5",
-        rest: "#C9C9C9",
-        accent: "#EA580C",
-        "accent-hover": "#D9520B",
-        "accent-dark": "#C2410C",
-        kicker: "#646464",
-        mark: "#F8C5AA",
+        // The values are the CSS variables in src/index.css.
+        canvas: "var(--canvas)",
+        paper: "var(--paper)",
+        ink: "var(--ink)",
+        muted: "var(--muted)",
+        faint: "var(--faint)",
+        line: "var(--line)",
+        rest: "var(--rest)",
+        accent: "var(--accent)",
+        "accent-dark": "var(--accent-dark)",
+        mark: "var(--mark)",
         key: {
-          DEFAULT: "#F3F3F3",
-          hover: "#EAEAEA",
-          line: "#C7C7C7",
-          "line-hover": "#BDBDBD",
-          text: "#484848",
+          DEFAULT: "var(--key)",
+          hover: "var(--key-hover)",
+          line: "var(--key-line)",
+          "line-hover": "var(--rest)",
+          text: "var(--muted)",
         },
+      },
+      boxShadow: {
+        raised: [
+          "inset 0 2px 1px rgb(255 255 255 / 0.25)",
+          "inset 0 -3px 1px rgb(0 0 0 / 0.09)",
+          `0 0 0 4px ${shade(3)}`,
+          `0 2px 3px ${shade(13)}`,
+          `0 5px 10px ${shade(7)}`,
+        ].join(", "),
+        pressed: [
+          "inset 0 1px 3px rgb(0 0 0 / 0.14)",
+          "inset 0 -1px 0 rgb(255 255 255 / 0.12)",
+          `0 0 0 4px ${shade(3)}`,
+          `0 1px 2px ${shade(7)}`,
+        ].join(", "),
       },
       fontFamily: {
         sans: ["Inter", "system-ui", "sans-serif"],

@@ -9,6 +9,25 @@
 @tailwind utilities;
 
 @layer base {
+  /* Values from the public palette at brand.chainguard.dev/media-kit, with its
+     name for each. The accent is the only saturated color. allocwatch/report.html.tmpl
+     repeats this list, because that page has to stand alone. */
+  :root {
+    --canvas: #fbfbff; /* neutral-50 */
+    --paper: #ffffff; /* neutral-0 */
+    --ink: #0d161c; /* neutral-900 */
+    --muted: #3d4449; /* neutral-700 */
+    --faint: #565c60; /* neutral-600 */
+    --line: #e7e8e8; /* neutral-100 */
+    --rest: #b7babc; /* neutral-300 */
+    --accent: #6226fb; /* blurple-500 */
+    --accent-dark: #4104dd; /* blurple-600 */
+    --mark: #c8b6f6; /* blurple-200 */
+    --key: #f8f6fe; /* blurple-50 */
+    --key-hover: #f1ecfe; /* blurple-100 */
+    --key-line: #d0d2d3; /* neutral-200 */
+  }
+
   body {
     background: theme("colors.canvas");
     color: theme("colors.ink");

@@ -37,7 +37,7 @@ export function Shell({ current, children }: { current: string; children: ReactN
             <a
               href="#/history"
               aria-current={current === "history" ? "page" : undefined}
-              className={cn(link, "py-2", current === "history" && "text-accent-dark")}
+              className={cn(link, "py-2", current === "history" && "text-accent")}
             >
               History
             </a>
@@ -173,7 +173,7 @@ export function VerdictLabel({ verdict, className }: { verdict: string; classNam
   const bad = verdict === "regressed" || verdict === "leaked" || verdict === "fail";
   return (
     <span
-      className={cn("inline-flex items-center gap-1.5 whitespace-nowrap", bad ? "text-accent-dark" : "text-faint", className)}
+      className={cn("inline-flex items-center gap-1.5 whitespace-nowrap", bad ? "text-accent" : "text-faint", className)}
     >
       <span aria-hidden className={cn("h-1.5 w-1.5 rounded-[1px]", bad ? "bg-accent" : "bg-rest")} />
       {verdictText[verdict] ?? verdict}

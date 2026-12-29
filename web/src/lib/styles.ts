@@ -7,11 +7,11 @@ export const focusRing =
   "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent";
 
 export const link = [
-  "rounded-sm text-ink underline-offset-4 transition-colors duration-150 ease-out hover:text-accent-dark hover:underline",
+  "rounded-sm text-ink underline-offset-4 transition-colors duration-150 ease-out hover:text-accent hover:underline",
   focusRing,
 ].join(" ");
 
-export const kicker = "text-[10px] uppercase tracking-[0.08em] text-kicker";
+export const kicker = "text-[10px] uppercase tracking-[0.08em] text-faint";
 
 export const h2 =
   "text-balance text-[27px] font-medium leading-[1.2] tracking-[-1.3px] text-ink sm:text-[34px]";
@@ -36,9 +36,9 @@ export const buttonVariants = cva(
   {
     variants: {
       variant: {
-        primary: "border-accent-dark bg-accent text-paper hover:bg-accent-hover",
+        primary: "border-accent-dark bg-accent text-paper hover:bg-accent-dark",
         secondary: "border-key-line bg-key text-key-text hover:border-key-line-hover hover:bg-key-hover",
-        quiet: "border-transparent text-faint hover:bg-key hover:text-ink",
+        quiet: "border-transparent text-faint hover:bg-key-hover hover:text-ink",
       },
       size: {
         xs: "min-h-9 rounded-md px-2.5 text-[12px]",
@@ -49,10 +49,7 @@ export const buttonVariants = cva(
     compoundVariants: [
       {
         variant: ["primary", "secondary"],
-        className: [
-          "shadow-[inset_0_2px_1px_#ffffff40,inset_0_-3px_1px_#00000018,0_0_0_4px_#23232308,0_2px_3px_#17213a20,0_5px_10px_#17213a12]",
-          "active:shadow-[inset_0_1px_3px_#00000024,inset_0_-1px_0_#ffffff20,0_0_0_4px_#23232308,0_1px_2px_#17213a12]",
-        ],
+        className: "shadow-raised active:shadow-pressed",
       },
     ],
     defaultVariants: { variant: "primary", size: "lg" },
@@ -62,5 +59,5 @@ export const buttonVariants = cva(
 export const fieldVariants = cva([
   "min-h-10 rounded-lg border border-line bg-paper px-3 text-[13px] text-ink placeholder:text-faint",
   "transition-colors duration-150 ease-out hover:border-key-line",
-  "outline-none focus-visible:border-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-mark",
+  "outline-none focus-visible:border-accent focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-accent",
 ]);

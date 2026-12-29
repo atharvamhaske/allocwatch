@@ -1,6 +1,6 @@
 # AllocWatch
 
-AllocWatch is a Chainguard Check for Go repositories. On every pull request it runs the repo's benchmarks on the base commit and on the pull request. It fails if `allocs/op` or `B/op` rise past a threshold, or if tests leave extra goroutines behind.
+AllocWatch is a check for Go repositories, built to run on Chainguard® Checks. On every pull request it runs the repo's benchmarks on the base commit and on the pull request. It fails if `allocs/op` or `B/op` rise past a threshold, or if tests leave extra goroutines behind.
 
 The check is named `allocwatch`. On a pull request it shows up as `presubmit / ci / allocwatch`.
 
@@ -273,3 +273,5 @@ chainctl checks validate .
 ## License
 
 MIT. Copyright Atharva Mhaske.
+
+AllocWatch is not affiliated with or endorsed by Chainguard. Chainguard is a trademark of Chainguard, Inc.

@@ -37,7 +37,7 @@ function Hero() {
   return (
     <section className="px-5 pb-10 pt-12 sm:px-11 sm:pb-[60px] sm:pt-16">
       <div className="text-center">
-        <p className={cn(kicker, enter)}>Chainguard Check for Go</p>
+        <p className={cn(kicker, enter)}>A Go check for Chainguard® Checks</p>
         <h1
           className={cn(
             "mt-4 text-balance font-display text-[clamp(36px,9vw,58px)] font-medium leading-[1.1] tracking-[-2px] text-ink [animation-delay:60ms]",
@@ -160,7 +160,7 @@ function How() {
         {steps.map(([title, text], i) => (
           <li key={title} className="border-t border-line pt-6">
             <h3 className="text-[16px] font-medium text-ink">
-              <span className="mr-2 font-mono text-[13px] text-accent-dark">{i + 1}</span>
+              <span className="mr-2 font-mono text-[13px] text-accent">{i + 1}</span>
               {title}
             </h3>
             <p className="mt-2 text-pretty text-[14px] leading-[1.7] text-muted">{text}</p>
@@ -215,7 +215,7 @@ function Install() {
           <li key={step.title} className="grid min-w-0 gap-4 border-t border-line pt-6 sm:grid-cols-[220px_minmax(0,1fr)] sm:gap-8">
             <div>
               <h3 className="text-[16px] font-medium text-ink">
-                <span className="mr-2 font-mono text-[13px] text-accent-dark">{i + 1}</span>
+                <span className="mr-2 font-mono text-[13px] text-accent">{i + 1}</span>
                 {step.title}
               </h3>
               <p className="mt-2 text-pretty text-[14px] leading-[1.7] text-muted">{step.text}</p>
@@ -240,7 +240,7 @@ function FollowUp() {
       <ul className="mt-8 border-b border-line font-mono text-[12.5px]">
         {regressed.sites.map((site) => (
           <li key={site.function} className="grid grid-cols-[34px_minmax(0,1fr)] gap-2 border-t border-line py-2.5">
-            <span className="tabular-nums text-accent-dark">+{site.allocs}</span>
+            <span className="tabular-nums text-accent">+{site.allocs}</span>
             <span className="break-words text-ink">{site.function}</span>
           </li>
         ))}
@@ -270,7 +270,7 @@ function History() {
         <TrendChart points={trend} unit="allocs/op" />
       </div>
       <p className="mt-3 text-[13px] leading-[1.6] text-faint">
-        {history.benchmark} over eight commits to the demo handler. Orange runs failed the check.
+        {history.benchmark} over eight commits to the demo handler. The filled points failed the check.
       </p>
       <Command className="mt-7" title="Start the server" text="docker compose up --build" />
       <p className={cn(body, "mt-5 text-[14px]")}>
@@ -371,7 +371,8 @@ function Footer() {
         <Wordmark className="text-[clamp(44px,15.4vw,124px)] leading-none tracking-[-0.07em]" />
       </p>
       <p className="mt-6 border-t border-line py-5 text-[12px] text-faint">
-        MIT license. Made by Atharva Mhaske.
+        MIT license. Made by Atharva Mhaske. Not affiliated with or endorsed by Chainguard. Chainguard is a trademark of
+        Chainguard, Inc.
       </p>
     </footer>
   );

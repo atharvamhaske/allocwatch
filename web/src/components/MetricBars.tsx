@@ -8,7 +8,7 @@ export function MetricBars({ label, metric }: { label: string; metric: Metric })
     <div>
       <div className="flex items-baseline justify-between gap-3">
         <p className="text-[13px] text-muted">{label}</p>
-        <p className={cn("text-[13px] font-medium tabular-nums", metric.failed ? "text-accent-dark" : "text-faint")}>
+        <p className={cn("text-[13px] font-medium tabular-nums", metric.failed ? "text-accent" : "text-faint")}>
           {formatChange(metric) || "no change"}
         </p>
       </div>

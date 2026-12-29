@@ -112,9 +112,9 @@ export function TrendChart({
                 key={p.runId}
                 cx={x(i)}
                 cy={y(p.head)}
-                r={i === index ? 5 : 3.5}
-                strokeWidth={2}
-                className={cn("stroke-canvas", p.verdict === "regressed" ? "fill-accent" : "fill-ink")}
+                r={(p.verdict === "regressed" ? 4 : 3) + (i === index ? 1.5 : 0)}
+                strokeWidth={1.5}
+                className={p.verdict === "regressed" ? "fill-accent stroke-accent" : "fill-paper stroke-ink"}
               />
             ),
           )}
