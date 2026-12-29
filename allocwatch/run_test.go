@@ -1,0 +1,262 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// checkRun is one finished run of run.sh on a temporary repository.
+type checkRun struct {
+	code int
+	log  string
+	doc  *Document // nil when the run wrote no report
+}
+
+func (r checkRun) regressed() []string {
+	var out []string
+	if r.doc != nil {
+		for _, b := range r.doc.Benchmarks {
+			if b.Verdict == "regressed" {
+				out = append(out, b.Package+" "+b.Name)
+			}
+		}
+	}
+	return out
+}
+
+// runCheck commits base, then head, and runs the check on the two. Files in
+// base that head does not mention stay as they are.
+func runCheck(t *testing.T, base, head map[string]string, env ...string) checkRun {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("runs the whole check")
+	}
+	for _, tool := range []string{"go", "git", "bash"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s is not installed", tool)
+		}
+	}
+	t.Parallel()
+	root, out := t.TempDir(), t.TempDir()
+	copyCheck(t, root)
+	gitInit(t, root)
+	writeFiles(t, root, base)
+	gitCommit(t, root, "base")
+	baseSHA := gitHEAD(t, root)
+	writeFiles(t, root, head)
+	runGit(t, root, "add", ".")
+	runGit(t, root, "commit", "--allow-empty", "-m", "head")
+
+	cmd := exec.Command("bash", "allocwatch/run.sh")
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(),
+		"CHAINGUARD_BASE_REVISION="+baseSHA, "TMPDIR="+t.TempDir(), "ALLOCWATCH_OUT="+out,
+		"ALLOCWATCH_COUNT=3", "ALLOCWATCH_BENCHTIME=100x", "GOTOOLCHAIN=local",
+		"ALLOCWATCH_VET=0", "ALLOCWATCH_STATICCHECK=0", "ALLOCWATCH_GOVULNCHECK=0",
+		"ALLOCWATCH_TIDY=0", "ALLOCWATCH_RACE=0")
+	cmd.Env = append(cmd.Env, env...)
+	log, err := cmd.CombinedOutput()
+	got := checkRun{log: string(log)}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		got.code = exit.ExitCode()
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := os.ReadFile(filepath.Join(out, "report.json")); err == nil {
+		got.doc = &Document{}
+		if err := json.Unmarshal(raw, got.doc); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return got
+}
+
+func (r checkRun) want(t *testing.T, code int, regressed []string, logLines ...string) {
+	t.Helper()
+	if r.code != code || !slices.Equal(r.regressed(), regressed) {
+		t.Errorf("exit %d with %q, want exit %d with %q", r.code, r.regressed(), code, regressed)
+	}
+	if code < 2 && r.doc == nil {
+		t.Error("the run wrote no report")
+	}
+	if code == 2 && r.doc != nil {
+		t.Error("a run that could not finish left a report behind")
+	}
+	for _, line := range logLines {
+		if !strings.Contains(r.log, line) {
+			t.Errorf("the log does not say %q", line)
+		}
+	}
+	if t.Failed() {
+		t.Log(r.log)
+	}
+}
+
+const (
+	goMod = "module example.com/app\n\ngo 1.21\n"
+	lean  = "package work\n\nvar Sink *[64]byte\n\nfunc Do() {}\n"
+	heavy = "package work\n\nvar Sink *[64]byte\n\nfunc Do() { Sink = new([64]byte) }\n"
+
+	benchDo = "package work\n\nimport \"testing\"\n\nfunc BenchmarkDo(b *testing.B) {\n\tfor i := 0; i < b.N; i++ {\n\t\tDo()\n\t}\n}\n"
+	broken  = "package work\n\nfunc Do() { missing() }\n"
+)
+
+// testOf is a test file with one benchmark or test and the imports it needs.
+func testOf(fn string, imports ...string) string {
+	return "package work\n\nimport (\n\t\"" + strings.Join(append(imports, "testing"), "\"\n\t\"") + "\"\n)\n\n" + fn + "\n"
+}
+
+func TestRunWithWorkspace(t *testing.T) {
+	// The comparer has its own go.mod, which go.work does not list. Neither is
+	// tools/, and it still has to build.
+	base := map[string]string{
+		"go.work":             "go 1.21\n\nuse ./app\n",
+		"app/go.mod":          goMod,
+		"app/work.go":         lean,
+		"app/work_test.go":    benchDo,
+		"tools/go.mod":        "module example.com/tools\n\ngo 1.21\n",
+		"tools/c++/work.go":   lean,
+		"tools/c++/w_test.go": benchDo,
+	}
+	got := runCheck(t, base, map[string]string{"app/work.go": heavy, "tools/c++/work.go": heavy})
+	got.want(t, 1, []string{"example.com/app BenchmarkDo", "example.com/tools/c++ BenchmarkDo"})
+}
+
+func TestRunWithRenamedModule(t *testing.T) {
+	base := map[string]string{"go.mod": goMod, "work.go": lean, "work_test.go": benchDo}
+	head := map[string]string{"go.mod": "module example.com/app/v2\n\ngo 1.21\n", "work.go": heavy}
+	runCheck(t, base, head).want(t, 1, []string{"example.com/app/v2 BenchmarkDo"})
+}
+
+func TestRunWithFailingTest(t *testing.T) {
+	base := map[string]string{
+		"go.mod": goMod, "a/work.go": lean, "a/work_test.go": benchDo,
+		"b/work_test.go": testOf(`func TestB(t *testing.T) { t.Fatal("no") }`),
+	}
+	t.Run("alone", func(t *testing.T) {
+		runCheck(t, base, nil).want(t, 0, nil, "example.com/app/b: leak check skipped: tests fail on head")
+	})
+	t.Run("with a regression", func(t *testing.T) {
+		runCheck(t, base, map[string]string{"a/work.go": heavy}).want(t, 1, []string{"example.com/app/a BenchmarkDo"})
+	})
+}
+
+func TestRunWithBrokenPackage(t *testing.T) {
+	both := map[string]string{
+		"go.mod": goMod, "a/work.go": lean, "a/work_test.go": benchDo, "b/work.go": lean, "b/work_test.go": benchDo,
+	}
+	t.Run("fixed on head", func(t *testing.T) {
+		base := map[string]string{}
+		for name, text := range both {
+			base[name] = text
+		}
+		base["b/work.go"] = broken
+		runCheck(t, base, map[string]string{"a/work.go": heavy, "b/work.go": lean}).
+			want(t, 1, []string{"example.com/app/a BenchmarkDo"}, "example.com/app/b: does not build on base")
+	})
+	t.Run("broken on head", func(t *testing.T) {
+		runCheck(t, both, map[string]string{"b/work.go": broken}).
+			want(t, 2, nil, "example.com/app/b: does not build on head, but builds on base", "### AllocWatch: could not finish")
+	})
+	t.Run("syntax error on head", func(t *testing.T) {
+		runCheck(t, both, map[string]string{"b/work_test.go": benchDo + "}\n"}).
+			want(t, 2, nil, "example.com/app/b: does not build on head")
+	})
+	t.Run("broken on head next to a regression", func(t *testing.T) {
+		runCheck(t, both, map[string]string{"a/work.go": heavy, "b/work.go": broken}).
+			want(t, 1, []string{"example.com/app/a BenchmarkDo"}, "does not build on head")
+	})
+	t.Run("needs a newer Go", func(t *testing.T) {
+		runCheck(t, both, map[string]string{"go.mod": "module example.com/app\n\ngo 1.999\n"}).
+			want(t, 2, nil, "example.com/app/a: needs a newer Go than go1.")
+	})
+}
+
+func TestRunWithFailingBenchmark(t *testing.T) {
+	base := map[string]string{
+		"go.mod": goMod, "a/work.go": lean, "a/work_test.go": benchDo,
+		"b/work_test.go": testOf("func BenchmarkB(b *testing.B) {}"),
+	}
+	fatal := testOf(`func BenchmarkB(b *testing.B) { b.Fatal("want 2 got 1") }`)
+	t.Run("on head", func(t *testing.T) {
+		runCheck(t, base, map[string]string{"b/work_test.go": fatal}).
+			want(t, 2, nil, "a benchmark fails on head and not on base", "want 2 got 1")
+	})
+	t.Run("on both", func(t *testing.T) {
+		both := map[string]string{"go.mod": goMod, "a/work.go": lean, "a/work_test.go": benchDo, "b/work_test.go": fatal}
+		runCheck(t, both, map[string]string{"a/work.go": heavy}).
+			want(t, 1, []string{"example.com/app/a BenchmarkDo"}, "a benchmark fails on base and on head")
+	})
+}
+
+func TestRunWithHangingBenchmark(t *testing.T) {
+	base := map[string]string{
+		"go.mod": goMod, "a/work.go": lean, "a/work_test.go": benchDo,
+		"b/work_test.go": testOf("func BenchmarkB(b *testing.B) { time.Sleep(time.Hour) }", "time"),
+	}
+	runCheck(t, base, map[string]string{"a/work.go": heavy}, "ALLOCWATCH_BUDGET=20s").
+		want(t, 1, []string{"example.com/app/a BenchmarkDo"}, "example.com/app/b: ran out of time", "raise ALLOCWATCH_BUDGET")
+}
+
+func TestRunWithBenchmarkThatPrints(t *testing.T) {
+	base := map[string]string{
+		"go.mod": goMod, "work.go": lean,
+		"work_test.go": testOf("func BenchmarkDo(b *testing.B) {\n\tfmt.Println(\"starting\")\n\tfor i := 0; i < b.N; i++ {\n\t\tDo()\n\t}\n}", "fmt"),
+	}
+	runCheck(t, base, map[string]string{"work.go": heavy}).want(t, 1, []string{"example.com/app BenchmarkDo"})
+}
+
+func TestRunWithSlowGoroutineExit(t *testing.T) {
+	base := map[string]string{"go.mod": goMod, "work.go": lean, "work_test.go": testOf("func TestDo(t *testing.T) { Do() }")}
+	exits := map[string]string{"work_test.go": testOf("func TestDo(t *testing.T) { go time.Sleep(300 * time.Millisecond) }", "time")}
+	stays := map[string]string{"work_test.go": testOf("func TestDo(t *testing.T) {\n\tgo time.Sleep(time.Hour)\n}", "time")}
+	t.Run("exits", func(t *testing.T) { runCheck(t, base, exits).want(t, 0, nil) })
+	t.Run("stays", func(t *testing.T) {
+		runCheck(t, base, stays).want(t, 1, nil, "work_test.go:9 example.com/app leftover goroutines 0 -> 1")
+	})
+}
+
+func TestRunWithoutCCompiler(t *testing.T) {
+	// A PATH with everything on it except the C compilers.
+	tools := t.TempDir()
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		entries, _ := os.ReadDir(dir)
+		for _, e := range entries {
+			if n := e.Name(); n != "cc" && !strings.Contains(n, "gcc") && !strings.Contains(n, "clang") {
+				_ = os.Symlink(filepath.Join(dir, n), filepath.Join(tools, n))
+			}
+		}
+	}
+	base := map[string]string{
+		"go.mod": goMod, "a/work.go": lean, "a/work_test.go": benchDo,
+		"b/work.go": "package work\n\n// static int one(void) { return 1; }\nimport \"C\"\n\nfunc Do() { _ = C.one() }\n", "b/work_test.go": benchDo,
+	}
+	runCheck(t, base, map[string]string{"a/work.go": heavy}, "PATH="+tools).
+		want(t, 1, []string{"example.com/app/a BenchmarkDo"}, "example.com/app/b: needs cgo and gcc is not installed")
+}
+
+func TestLimitStopsTheWholeProcessGroup(t *testing.T) {
+	mark := filepath.Join(t.TempDir(), "mark")
+	code, err := cmdLimit([]string{"1", "bash", "-c", "(sleep 2; touch " + mark + ") & sleep 60"})
+	if code != limitExit || err != nil {
+		t.Fatalf("exit %d, %v", code, err)
+	}
+	for _, c := range []struct {
+		script string
+		want   int
+	}{{"exit 0", 0}, {"exit 3", 1}} {
+		if code, err := cmdLimit([]string{"30", "bash", "-c", c.script}); code != c.want || err != nil {
+			t.Errorf("%q: exit %d, %v", c.script, code, err)
+		}
+	}
+	if out, _ := exec.Command("bash", "-c", "sleep 1.5; test -e "+mark+" && echo alive").Output(); len(out) > 0 {
+		t.Error("a child process outlived the limit")
+	}
+}

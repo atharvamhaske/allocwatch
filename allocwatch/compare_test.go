@@ -175,3 +175,26 @@ func TestRiseShare(t *testing.T) {
 		}
 	}
 }
+
+func TestSecondMeasurementReplacesTheFirst(t *testing.T) {
+	in := ReportInput{
+		BaseBench: allocRuns(0, 0, 0, 1, 5), HeadBench: allocRuns(0, 0, 2, 2, 4),
+		Thresholds: DefaultThresholds(),
+	}
+	in.HeadBench[0].Samples[1].Iterations = 40
+	if got := in.compare()[0]; !got.Allocs.Unsettled || sharedIterations(in, got) != 40 {
+		t.Fatalf("want a second measurement with 40 iterations, got %d for %+v", sharedIterations(in, got), got)
+	}
+	in.HeadRecheck = allocRuns(2, 2, 2, 2, 2)
+	if got := in.compare()[0]; got.Failed() || got.Allocs.Base != 0 || got.Allocs.Head != 2 || !got.Noisy() {
+		t.Fatalf("one side alone must not be swapped in: %+v", got)
+	}
+	in.BaseRecheck = allocRuns(0, 0, 0, 0, 0)
+	if got := in.compare()[0]; !got.Failed() {
+		t.Fatalf("the second measurement settles it: %+v", got)
+	}
+	in.HeadRecheck = allocRuns(0, 0, 0, 0, 0)
+	if got := in.compare()[0]; got.Failed() || got.Noisy() {
+		t.Fatalf("the second measurement clears it: %+v", got)
+	}
+}

@@ -112,9 +112,11 @@ type ReportMeta struct {
 	RepoURL    string
 	Workspace  string
 	ProfileDir string
-	BaseRoot   string
-	Skipped    bool
-	SkipReason string
+	// ProfileTime is how long AllocWatch may keep starting new profiles.
+	ProfileTime time.Duration
+	BaseRoot    string
+	Skipped     bool
+	SkipReason  string
 }
 
 func BuildDocument(in ReportInput, meta ReportMeta) (Document, bool, error) {
@@ -163,7 +165,7 @@ func BuildDocument(in ReportInput, meta ReportMeta) (Document, bool, error) {
 	if err != nil {
 		return Document{}, false, err
 	}
-	cmps := CompareRuns(in.BaseBench, in.HeadBench, in.Thresholds)
+	cmps := in.compare()
 	for i := range cmps {
 		if loc, ok := lookupLoc(locs, cmps[i].Package, cmps[i].Name); ok {
 			cmps[i].File = loc.File
@@ -226,6 +228,9 @@ func BuildDocument(in ReportInput, meta ReportMeta) (Document, bool, error) {
 			row.Verdict = "skipped"
 			row.Reason = "package already has TestMain"
 			doc.Skipped = append(doc.Skipped, SkipJS{Package: pkg, Reason: row.Reason})
+		} else if h.Status == "missing" {
+			row.Verdict = "skipped"
+			row.Reason = in.noteFor(pkg, noteLeak)
 		}
 		doc.Leaks = append(doc.Leaks, row)
 	}
@@ -244,6 +249,9 @@ func BuildDocument(in ReportInput, meta ReportMeta) (Document, bool, error) {
 	}
 	for _, note := range in.AnalyzeSkipped {
 		doc.Skipped = append(doc.Skipped, SkipJS{Package: "", Reason: note})
+	}
+	for _, n := range in.Notes {
+		doc.Skipped = append(doc.Skipped, SkipJS{Package: n.Package, Reason: n.Reason})
 	}
 
 	if failed {

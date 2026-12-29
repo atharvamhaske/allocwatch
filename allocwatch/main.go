@@ -1,15 +1,20 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"os"
+	"os/exec"
+	"slices"
 	"strconv"
+	"syscall"
+	"time"
 )
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: allocwatch <scan|probe|analyze|report|upload> ...")
+		fmt.Fprintln(os.Stderr, "usage: allocwatch <scan|probe|limit|noisy|analyze|report|upload> ...")
 		os.Exit(2)
 	}
 	var err error
@@ -20,10 +25,16 @@ func main() {
 		err = cmdProbe(os.Args[2:])
 	case "analyze":
 		err = cmdAnalyze(os.Args[2:])
-	case "report":
-		code, reportErr := cmdReport(os.Args[2:])
-		if reportErr != nil {
-			fmt.Fprintf(os.Stderr, "allocwatch: %v\n", reportErr)
+	case "noisy":
+		err = cmdNoisy(os.Args[2:])
+	case "report", "limit":
+		run := cmdReport
+		if os.Args[1] == "limit" {
+			run = cmdLimit
+		}
+		code, runErr := run(os.Args[2:])
+		if runErr != nil {
+			fmt.Fprintf(os.Stderr, "allocwatch: %v\n", runErr)
 			os.Exit(2)
 		}
 		os.Exit(code)
@@ -118,18 +129,144 @@ func cmdProbe(args []string) error {
 	return nil
 }
 
+// compareFlags are the inputs that decide which benchmarks changed. noisy and
+// report share them, so both always reach the same answer.
+type compareFlags struct {
+	baseBench, headBench, notes              *string
+	baseAgain, headAgain                     *string
+	allocsPct, allocsMin, bytesPct, bytesMin *string
+	procs                                    *int
+}
+
+func addCompareFlags(fs *flag.FlagSet) compareFlags {
+	return compareFlags{
+		baseBench: fs.String("base-bench", "", "base benchmark output"),
+		headBench: fs.String("head-bench", "", "head benchmark output"),
+		baseAgain: fs.String("base-recheck", "", "second base output for noisy benchmarks"),
+		headAgain: fs.String("head-recheck", "", "second head output for noisy benchmarks"),
+		notes:     fs.String("notes", "", "packages that could not be measured"),
+		allocsPct: fs.String("allocs-pct", "10", "allocs/op percent threshold"),
+		allocsMin: fs.String("allocs-min", "1", "allocs/op minimum absolute rise"),
+		bytesPct:  fs.String("bytes-pct", "10", "B/op percent threshold"),
+		bytesMin:  fs.String("bytes-min", "64", "B/op minimum absolute rise"),
+		procs:     fs.Int("procs", 1, "GOMAXPROCS the benchmarks ran with"),
+	}
+}
+
+func (f compareFlags) load() (ReportInput, error) {
+	var in ReportInput
+	var err error
+	for _, v := range []struct {
+		out        *float64
+		text, name string
+	}{
+		{&in.Thresholds.AllocsPct, *f.allocsPct, "allocs-pct"},
+		{&in.Thresholds.AllocsMinAbs, *f.allocsMin, "allocs-min"},
+		{&in.Thresholds.BytesPct, *f.bytesPct, "bytes-pct"},
+		{&in.Thresholds.BytesMinAbs, *f.bytesMin, "bytes-min"},
+	} {
+		if *v.out, err = parseNonNeg(v.text, v.name); err != nil {
+			return in, err
+		}
+	}
+	if in.BaseBench, err = loadBenchFile(*f.baseBench, *f.procs); err != nil {
+		return in, err
+	}
+	if in.HeadBench, err = loadBenchFile(*f.headBench, *f.procs); err != nil {
+		return in, err
+	}
+	if in.BaseRecheck, err = loadBenchFile(*f.baseAgain, *f.procs); err != nil {
+		return in, err
+	}
+	if in.HeadRecheck, err = loadBenchFile(*f.headAgain, *f.procs); err != nil {
+		return in, err
+	}
+	in.Notes, err = loadNotes(*f.notes)
+	return in, err
+}
+
+// cmdNoisy lists the benchmarks that need another look, one per line: import
+// path, iterations, name, and a -bench pattern that matches only that one.
+func cmdNoisy(args []string) error {
+	fs := flag.NewFlagSet("noisy", flag.ContinueOnError)
+	cf := addCompareFlags(fs)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	in, err := cf.load()
+	if err != nil {
+		return err
+	}
+	for _, c := range in.compare() {
+		if c.Allocs.Unsettled || c.Bytes.Unsettled {
+			fmt.Printf("%s\t%d\t%s\t%s\n", c.Package, sharedIterations(in, c), c.Name, benchPattern(c.Name))
+		}
+	}
+	return nil
+}
+
+// sharedIterations is the lowest b.N either side used, so a second measurement
+// takes no longer per round than the first.
+func sharedIterations(in ReportInput, c BenchCompare) int {
+	lowest := 0
+	for _, r := range slices.Concat(in.BaseBench, in.HeadBench) {
+		if r.Package != c.Package || r.Name != c.Name {
+			continue
+		}
+		for _, s := range r.Samples {
+			if lowest == 0 || s.Iterations < lowest {
+				lowest = s.Iterations
+			}
+		}
+	}
+	return max(lowest, 1)
+}
+
+// cmdLimit runs a command and kills it with all its children after a number of
+// seconds. go test -timeout does not apply to benchmarks, so a benchmark that
+// never ends would otherwise hang the check.
+func cmdLimit(args []string) (int, error) {
+	if len(args) < 2 {
+		return 2, fmt.Errorf("usage: allocwatch limit <seconds> <command> [args]")
+	}
+	seconds, err := strconv.Atoi(args[0])
+	if err != nil || seconds < 1 {
+		return 2, fmt.Errorf("limit: bad number of seconds %q", args[0])
+	}
+	cmd := exec.Command(args[1], args[2:]...)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		return 2, err
+	}
+	timedOut := make(chan struct{})
+	timer := time.AfterFunc(time.Duration(seconds)*time.Second, func() {
+		close(timedOut)
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	})
+	defer timer.Stop()
+	err = cmd.Wait()
+	select {
+	case <-timedOut:
+		return limitExit, nil
+	default:
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return 1, nil
+	}
+	return 0, err
+}
+
+// limitExit is the exit code for a command that ran out of time, as in timeout(1).
+const limitExit = 124
+
 func cmdReport(args []string) (int, error) {
 	fs := flag.NewFlagSet("report", flag.ContinueOnError)
+	cf := addCompareFlags(fs)
 	root := fs.String("root", ".", "head repository root")
-	baseBench := fs.String("base-bench", "", "base benchmark output")
-	headBench := fs.String("head-bench", "", "head benchmark output")
 	baseLeak := fs.String("base-leak", "", "base leak results")
 	headLeak := fs.String("head-leak", "", "head leak results")
-	procs := fs.Int("procs", 1, "GOMAXPROCS the benchmarks ran with")
-	allocsPct := fs.String("allocs-pct", "10", "allocs/op percent threshold")
-	allocsMin := fs.String("allocs-min", "1", "allocs/op minimum absolute rise")
-	bytesPct := fs.String("bytes-pct", "10", "B/op percent threshold")
-	bytesMin := fs.String("bytes-min", "64", "B/op minimum absolute rise")
 	leakSlack := fs.String("leak-slack", "0", "allowed extra leftover goroutines")
 	jsonPath := fs.String("json", "", "write schema 2 JSON report")
 	findingsPath := fs.String("findings", "", "static analysis findings JSON")
@@ -142,6 +279,7 @@ func cmdReport(args []string) (int, error) {
 	repoURL := fs.String("repo-url", "", "repository URL for file links")
 	workspace := fs.String("workspace", "", "go.work or empty")
 	profileDir := fs.String("profiles", "", "directory for optional allocation profiles")
+	profileSeconds := fs.Int("profile-seconds", 600, "stop starting new profiles after this long")
 	baseRoot := fs.String("base-root", "", "base checkout used only for optional profiles")
 	skipped := fs.Bool("skipped", false, "write a skipped report and exit 0")
 	skipReason := fs.String("skip-reason", "", "why the check skipped")
@@ -149,42 +287,16 @@ func cmdReport(args []string) (int, error) {
 		return 2, err
 	}
 
-	th := DefaultThresholds()
-	var err error
-	if th.AllocsPct, err = parseNonNeg(*allocsPct, "allocs-pct"); err != nil {
-		return 2, err
-	}
-	if th.AllocsMinAbs, err = parseNonNeg(*allocsMin, "allocs-min"); err != nil {
-		return 2, err
-	}
-	if th.BytesPct, err = parseNonNeg(*bytesPct, "bytes-pct"); err != nil {
-		return 2, err
-	}
-	if th.BytesMinAbs, err = parseNonNeg(*bytesMin, "bytes-min"); err != nil {
+	in, err := cf.load()
+	if err != nil {
 		return 2, err
 	}
 	slackF, err := parseNonNeg(*leakSlack, "leak-slack")
 	if err != nil {
 		return 2, err
 	}
-
-	in := ReportInput{
-		Root:       *root,
-		Thresholds: th,
-		LeakSlack:  int(slackF),
-	}
-	if *baseBench != "" {
-		in.BaseBench, err = loadBenchFile(*baseBench, *procs)
-		if err != nil {
-			return 2, err
-		}
-	}
-	if *headBench != "" {
-		in.HeadBench, err = loadBenchFile(*headBench, *procs)
-		if err != nil {
-			return 2, err
-		}
-	}
+	in.Root = *root
+	in.LeakSlack = int(slackF)
 	in.BaseLeaks, err = loadLeakFile(*baseLeak)
 	if err != nil {
 		return 2, err
@@ -206,17 +318,18 @@ func cmdReport(args []string) (int, error) {
 	}
 
 	meta := ReportMeta{
-		BaseSHA:    *baseSHA,
-		HeadSHA:    *headSHA,
-		GoVersion:  *goVersion,
-		Count:      *count,
-		Benchtime:  *benchtime,
-		RepoURL:    *repoURL,
-		Workspace:  *workspace,
-		ProfileDir: *profileDir,
-		BaseRoot:   *baseRoot,
-		Skipped:    *skipped,
-		SkipReason: *skipReason,
+		BaseSHA:     *baseSHA,
+		HeadSHA:     *headSHA,
+		GoVersion:   *goVersion,
+		Count:       *count,
+		Benchtime:   *benchtime,
+		RepoURL:     *repoURL,
+		Workspace:   *workspace,
+		ProfileDir:  *profileDir,
+		ProfileTime: time.Duration(*profileSeconds) * time.Second,
+		BaseRoot:    *baseRoot,
+		Skipped:     *skipped,
+		SkipReason:  *skipReason,
 	}
 	if *skipped {
 		doc, _, err := BuildDocument(in, meta)

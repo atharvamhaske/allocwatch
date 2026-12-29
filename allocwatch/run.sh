@@ -65,6 +65,8 @@ bytes_min=${ALLOCWATCH_BYTES_MIN:-64}
 leak_slack=${ALLOCWATCH_GOROUTINE_SLACK:-0}
 out_dir=${ALLOCWATCH_OUT:-$tmpdir/allocwatch-report}
 repo_url=${ALLOCWATCH_REPO_URL:-}
+budget=${ALLOCWATCH_BUDGET:-18m}
+procs=${GOMAXPROCS:-$(nproc 2>/dev/null || echo 1)}
 
 case "$out_dir" in
   /|/var|/usr|/home|/root|"") die "ALLOCWATCH_OUT is not a safe output directory" ;;
@@ -90,6 +92,15 @@ if ! [[ "$benchtime" =~ ^[0-9]+(ns|us|ms|s|m|h|x)$ ]]; then
   die "ALLOCWATCH_BENCHTIME must look like 200ms, 1s or 100x"
 fi
 
+if ! [[ "$budget" =~ ^([1-9][0-9]{0,4})(s|m)$ ]]; then
+  die "ALLOCWATCH_BUDGET must look like 18m or 600s"
+fi
+budget_s=${BASH_REMATCH[1]}
+[ "${BASH_REMATCH[2]}" = s ] || budget_s=$((budget_s * 60))
+if ! [[ "$leak_slack" =~ ^[0-9]+$ ]]; then
+  die "ALLOCWATCH_GOROUTINE_SLACK must be a whole number"
+fi
+
 base_rev=${CHAINGUARD_BASE_REVISION:-}
 if [ -z "$base_rev" ]; then
   if git rev-parse --verify HEAD^1 >/dev/null 2>&1; then
@@ -110,16 +121,17 @@ base_rev=$(git rev-parse --verify "${base_rev}^{commit}")
 # The check pins local. A local run can set auto when a module needs a newer Go.
 export GOTOOLCHAIN=${GOTOOLCHAIN:-local}
 
+# The comparer is its own module. A go.work in the repository must not claim it.
 echo "AllocWatch: building comparer"
 (
   cd "$root/allocwatch"
-  GOPROXY=off GOSUMDB=off go build -o "$bin" .
-)
+  CGO_ENABLED=0 GOWORK=off GOFLAGS='' GOPROXY=off GOSUMDB=off go build -o "$bin" .
+) || die "could not build the comparer"
 
 scan_file="$work/head.scan"
 "$bin" scan -root "$root" > "$scan_file"
 head_sha=$(git rev-parse HEAD)
-go_version=$(go env GOVERSION)
+go_version=$(cd "$work" && GOWORK=off go env GOVERSION)
 workspace=""
 if [ -f "$root/go.work" ]; then
   workspace="go.work"
@@ -151,213 +163,404 @@ export GOPROXY=https://proxy.golang.org
 export GOSUMDB=sum.golang.org
 export GOFLAGS=
 
-valid_relpath() {
-  local p=$1
-  case "$p" in
-    ''|*..*|*' '*|*$'\n'*|*$'\t'*) return 1 ;;
+# Paths come from the directory walk in scan. They are only ever quoted, so all
+# that matters is that they stay inside the tree and fit on one line.
+usable_path() {
+  case "$1" in
+    ''|-*|/*|..|../*|*/../*|*/..|*$'\n'*|*$'\t'*) return 1 ;;
   esac
-  [[ "$p" =~ ^[A-Za-z0-9._/-]+$ ]] || [ "$p" = "." ]
 }
 
-pkg_arg() {
-  local mod=$1
-  local pkg=$2
-  if [ "$mod" = "$pkg" ] || [ "$pkg" = "." ]; then
-    echo "."
-    return
-  fi
-  if [ "$mod" = "." ]; then
-    echo "./$pkg"
-    return
-  fi
-  local prefix="$mod/"
-  echo "./${pkg#"$prefix"}"
-}
-
-mod_abs() {
-  local tree=$1
-  local mod=$2
-  if [ "$mod" = "." ]; then
-    echo "$tree"
+in_tree() {
+  if [ "$2" = "." ]; then
+    echo "$1"
   else
-    echo "$tree/$mod"
+    echo "$1/$2"
   fi
 }
 
+# gowork_for prints the go.work a module belongs to. A module that go.work does
+# not list has to be built with the workspace off.
 gowork_for() {
-  local tree=$1
+  local tree=$1 mod=$2 dirs
   if [ -f "$tree/go.work" ]; then
-    echo "$tree/go.work"
-  else
-    echo off
+    dirs=$(cd "$tree" && GOWORK="$tree/go.work" go list -m -f '{{.Dir}}' 2>/dev/null) || dirs=""
+    if [ -z "$dirs" ] || grep -qxF -- "$(in_tree "$tree" "$mod")" <<<"$dirs"; then
+      echo "$tree/go.work"
+      return
+    fi
+  fi
+  echo off
+}
+
+use_module() {
+  local tree=$1 mod=$2 vendor=$3
+  GOWORK=$(gowork_for "$tree" "$mod")
+  export GOWORK
+  if [ "$vendor" = "1" ] && [ "$GOWORK" = "off" ]; then
+    export GOFLAGS=-mod=vendor
   fi
 }
 
-run_bench() {
-  local tree=$1
-  local mod=$2
-  local pkg=$3
-  local vendor=$4
-  local out=$5
-  local absmod absdir arg err
-  absmod=$(mod_abs "$tree" "$mod")
-  absdir="$tree/$pkg"
-  if [ "$pkg" = "." ]; then
-    absdir="$tree"
-  fi
-  if [ ! -d "$absdir" ]; then
-    return 0
-  fi
-  arg=$(pkg_arg "$mod" "$pkg")
-  err="$work/bench.err"
-  echo "benchmark $pkg in $tree"
-  if ! (
-    cd "$absmod"
-    export GOWORK
-    GOWORK=$(gowork_for "$tree")
-    if [ "$vendor" = "1" ]; then
-      GOFLAGS=-mod=vendor
-      export GOFLAGS
-    fi
-    # -run=^$ skips tests so the bench output stays about allocations.
-    # Vet runs in the static analysis stage, so a printf mistake is a finding
-    # and not a failed benchmark compile.
-    go test -bench=. -benchmem -count="$count" -benchtime="$benchtime" -run='^$' -vet=off -timeout 15m "$arg"
-  ) >> "$out" 2> "$err"; then
-    cat "$err" >&2
-    if grep -Eiq 'cgo|gcc' "$err" && ! command -v gcc >/dev/null 2>&1; then
-      die "package $pkg needs cgo, and gcc is not installed. Add build-base to the check packages."
-    fi
-    die "benchmark failed for $pkg"
+# note records a package that could not be measured. kind is bench, leak, or
+# broken. A broken package worked on base, so the check cannot pass.
+note() {
+  local import=$1 kind=$2 reason=$3
+  echo "AllocWatch: $import: $reason"
+  printf '%s\t%s\t%s\n' "$import" "$kind" "$reason" >> "$notes"
+}
+
+why_no_build() {
+  local dir=$1 log=$2
+  if grep -Eq 'requires go >= ?[0-9]|requires go1|requires go version' "$log"; then
+    echo "needs a newer Go than $go_version"
+  elif grep -Eq 'dial tcp|proxyconnect|no such host|i/o timeout' "$log"; then
+    echo "could not download a module (the check may only reach the hosts in network.egress)"
+  elif ! command -v gcc >/dev/null 2>&1 && { grep -Eiq 'cgo|gcc|C compiler' "$log" || grep -qs '^import "C"' "$dir"/*.go; }; then
+    echo "needs cgo and gcc is not installed (add build-base to the check packages)"
+  else
+    echo "does not build"
   fi
 }
 
-run_leak() {
-  local tree=$1
-  local mod=$2
-  local pkg=$3
-  local import=$4
-  local vendor=$5
-  local has_main=$6
-  local leak_out=$7
-  local absmod absdir arg probe overlay result status delta
-  absmod=$(mod_abs "$tree" "$mod")
-  if [ "$pkg" = "." ]; then
-    absdir="$tree"
-  else
-    absdir="$tree/$pkg"
-  fi
-  if [ ! -d "$absdir" ]; then
-    printf '%s\t%s\t0\tmissing\n' "$import" "$pkg" >> "$leak_out"
+# build_test compiles the tests of one package. Every round then runs the same
+# binary, and a compile error is not mistaken for a failing benchmark. Vet runs in
+# the static analysis stage, so a printf mistake is a finding and not a failed build.
+build_test() {
+  local tree=$1 mod=$2 pkg=$3 vendor=$4 out=$5 log="$work/build.log"
+  build_error=""
+  if (
+    cd "$(in_tree "$tree" "$pkg")" || exit 1
+    use_module "$tree" "$mod" "$vendor"
+    go test -c -vet=off -o "$out" .
+  ) > "$log" 2>&1 < /dev/null; then
+    [ -x "$out" ] || build_error="has no test files for this platform"
     return 0
   fi
-  if [ "$has_main" = "1" ]; then
-    printf '%s\t%s\t0\tskipped-testmain\n' "$import" "$pkg" >> "$leak_out"
-    return 0
-  fi
-  probe="$work/probe_test.go"
-  overlay="$work/overlay.json"
-  result="$work/leak_delta.txt"
-  rm -f "$result"
-  status=$("$bin" probe -pkgdir "$absdir" -out "$probe" -result "$result" -overlay "$overlay")
-  if [ "$status" = "skipped-testmain" ]; then
-    printf '%s\t%s\t0\tskipped-testmain\n' "$import" "$pkg" >> "$leak_out"
-    return 0
-  fi
-  if [ "$status" != "ok" ]; then
-    die "probe failed for $pkg"
-  fi
-  arg=$(pkg_arg "$mod" "$pkg")
-  echo "leak check $pkg in $tree"
+  build_error=$(why_no_build "$(in_tree "$tree" "$pkg")" "$log")
+  tail -n 20 "$log" >&2
+}
+
+# run_round runs the benchmarks of one package and adds the result lines to out.
+# The rest of the arguments go to the test binary. It returns 1 when a benchmark
+# fails and 124 when it runs out of time. Lines printed before that still count.
+run_round() {
+  local tree=$1 pkg=$2 import=$3 test_bin=$4 seconds=$5 out=$6 rc=0
+  shift 6
+  [ "$seconds" -ge 1 ] || seconds=1
   (
-    cd "$absmod"
-    export GOWORK
-    GOWORK=$(gowork_for "$tree")
-    if [ "$vendor" = "1" ]; then
-      GOFLAGS=-mod=vendor
-      export GOFLAGS
-    fi
+    cd "$(in_tree "$tree" "$pkg")" || exit 1
+    "$bin" limit "$seconds" "$test_bin" -test.run='^$' -test.benchmem -test.cpu="$procs" "$@"
+  ) > "$work/round.out" 2> "$work/round.err" < /dev/null || rc=$?
+  # Name the package after its directory on head, so a renamed module still
+  # lines up with base.
+  echo "pkg: $import" >> "$out"
+  grep -av '^pkg: ' "$work/round.out" >> "$out" || true
+  if [ "$rc" -eq 0 ] || [ "$rc" -eq 124 ]; then
+    return "$rc"
+  fi
+  grep -a -A 5 -e '--- FAIL' "$work/round.out" | head -n 20 >&2 || true
+  head -n 20 "$work/round.err" >&2
+  return 1
+}
+
+# run_pair runs one round on head and one on base. It returns 1 when the
+# package should not get another round.
+run_pair() {
+  local i=$1 round=$2 seconds=$3
+  local import=${imports[$i]} pkg=${pkgs[$i]} hrc=0 brc=0 start=$SECONDS
+  local args=(-test.bench=. -test.count=1 -test.benchtime="$benchtime")
+  run_round "$root" "$pkg" "$import" "$work/bin/$i.head" $((seconds / 2)) "$head_bench" "${args[@]}" || hrc=$?
+  if [ "$hrc" -eq 0 ] && [ "$round" -eq 1 ] && ! grep -aq 'allocs/op' "$work/round.out"; then
+    note "$import" bench "ran and gave no results (are its benchmarks all skipped?)"
+    return 1
+  fi
+  if [ "${has_base[$i]}" = 0 ]; then
+    [ "$hrc" -eq 0 ] || note "$import" bench "is new, and its benchmarks did not finish"
+    return 1
+  fi
+  run_round "$base_tree" "$pkg" "$import" "$work/bin/$i.base" $((seconds - (SECONDS - start))) "$base_bench" "${args[@]}" || brc=$?
+  cost[$i]=$((SECONDS - start + 1))
+  [ "$hrc" -ne 0 ] || [ "$brc" -ne 0 ] || return 0
+  if [ "$round" -gt 1 ]; then
+    echo "AllocWatch: $import: round $round did not finish, using the rounds before it"
+  elif [ "$hrc" -eq 1 ] && [ "$brc" -ne 1 ]; then
+    broken=$((broken + 1))
+    note "$import" broken "a benchmark fails on head and not on base"
+  elif [ "$hrc" -eq 1 ]; then
+    note "$import" bench "a benchmark fails on base and on head, so only the others are compared"
+  elif [ "$brc" -eq 1 ]; then
+    note "$import" bench "a benchmark fails on base, so only the others are compared"
+  else
+    note "$import" bench "ran out of time after ${seconds}s, so only benchmarks that finished on both sides are compared (raise ALLOCWATCH_BUDGET or lower ALLOCWATCH_BENCHTIME)"
+  fi
+  return 1
+}
+
+# run_leak counts leftover goroutines in one tree. It sets leak_delta, or
+# leak_error when there is no trustworthy number.
+run_leak() {
+  local tree=$1 mod=$2 pkg=$3 vendor=$4 seconds=$5
+  local dir result="$work/leak_delta.txt" log="$work/leak.log" status
+  dir=$(in_tree "$tree" "$pkg")
+  leak_error=""
+  leak_delta=0
+  rm -f "$result"
+  status=$("$bin" probe -pkgdir "$dir" -out "$work/probe_test.go" -result "$result" -overlay "$work/overlay.json") \
+    || die "probe failed for $pkg"
+  if [ "$status" != "ok" ]; then
+    leak_error=$status
+    return 0
+  fi
+  if ! (
+    cd "$dir" || exit 1
+    use_module "$tree" "$mod" "$vendor"
     # go vet does not see overlay files and fails with "no such file".
     # The leak run only needs the test binary, so vet stays off here.
-    go test -count=1 -vet=off -timeout 5m -overlay "$overlay" "$arg"
-  )
-  if [ ! -f "$result" ]; then
-    die "leak probe wrote no result for $pkg"
+    go test -count=1 -vet=off -timeout "${seconds}s" -overlay "$work/overlay.json" .
+  ) > "$log" 2>&1 < /dev/null; then
+    if grep -aq '^panic: test timed out after' "$log"; then
+      leak_error="tests did not finish in ${seconds}s"
+    else
+      leak_error="tests fail"
+      grep -a -e '--- FAIL' -e '^FAIL' -e '^panic:' "$log" | head -n 10 >&2 || tail -n 10 "$log" >&2
+    fi
+    return 0
   fi
-  delta=$(tr -d '[:space:]' < "$result")
-  case "$delta" in
-    ''|*[!0-9]*) die "leak probe wrote a bad result for $pkg" ;;
-  esac
-  printf '%s\t%s\t%s\tmeasured\n' "$import" "$pkg" "$delta" >> "$leak_out"
+  [ -f "$result" ] || { leak_error="tests exit before the count"; return 0; }
+  leak_delta=$(tr -d '[:space:]' < "$result")
+  [[ "$leak_delta" =~ ^[0-9]+$ ]] || die "leak probe wrote a bad result for $pkg"
+}
+
+leak_row() {
+  printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" >> "$5"
+}
+
+# check_leak compares one package. Goroutines that are still shutting down can
+# look like a leak, so a rise has to show up three times before it counts.
+check_leak() {
+  local mod=$1 pkg=$2 import=$3 has_main=$4 seconds=$5
+  local bmod=${base_mod_of[$pkg]:-} has_base_tests=0 try h b=0
+  [ -z "${base_leak_main[$pkg]+x}" ] || has_base_tests=1
+  if [ "$has_main" = "1" ] || [ "${base_leak_main[$pkg]:-0}" = "1" ]; then
+    leak_row "$import" "$pkg" 0 skipped-testmain "$head_leak"
+    [ "$has_base_tests" = 0 ] || leak_row "$import" "$pkg" 0 skipped-testmain "$base_leak"
+    return 0
+  fi
+  for try in 1 2 3; do
+    run_leak "$root" "$mod" "$pkg" "${vendor_of[$mod]:-0}" "$seconds"
+    if [ -n "$leak_error" ]; then
+      leak_row "$import" "$pkg" 0 missing "$head_leak"
+      note "$import" leak "leak check skipped: $leak_error on head"
+      return 0
+    fi
+    [ "$try" -gt 1 ] && [ "$leak_delta" -ge "$h" ] || h=$leak_delta
+    if [ "$has_base_tests" = 1 ]; then
+      run_leak "$base_tree" "$bmod" "$pkg" "${base_vendor_of[$bmod]:-0}" "$seconds"
+      if [ -n "$leak_error" ]; then
+        leak_row "$import" "$pkg" 0 missing "$head_leak"
+        note "$import" leak "leak check skipped: $leak_error on base"
+        return 0
+      fi
+      [ "$leak_delta" -le "$b" ] || b=$leak_delta
+    fi
+    if [ "$h" -le $((b + leak_slack)) ] || [ "$SECONDS" -ge "$leak_stop" ]; then
+      break
+    fi
+  done
+  leak_row "$import" "$pkg" "$h" measured "$head_leak"
+  [ "$has_base_tests" = 0 ] || leak_row "$import" "$pkg" "$b" measured "$base_leak"
 }
 
 head_bench="$work/head.bench"
 base_bench="$work/base.bench"
+head_again="$work/head.again"
+base_again="$work/base.again"
 head_leak="$work/head.leak"
 base_leak="$work/base.leak"
+notes="$work/notes"
 : > "$head_bench"
 : > "$base_bench"
+: > "$head_again"
+: > "$base_again"
 : > "$head_leak"
 : > "$base_leak"
+: > "$notes"
+mkdir -p "$work/bin"
 
 declare -A vendor_of=()
+declare -A head_bench_pkg=()
+declare -A index_of=()
 declare -A base_vendor_of=()
 declare -A base_bench_pkg=()
 declare -A base_leak_main=()
-
-while IFS=$'\t' read -r kind a b c _ e; do
-  [ -n "${kind:-}" ] || continue
-  case "$kind" in
-    module)
-      valid_relpath "$a" || die "bad module path from scan"
-      vendor_of["$a"]=$b
-      ;;
-  esac
-done < "$scan_file"
+declare -A base_mod_of=()
 
 if [ -f "$base_scan" ] && ! grep -qx 'none' "$base_scan"; then
-  while IFS=$'\t' read -r kind a b c _ e; do
-    [ -n "${kind:-}" ] || continue
+  while IFS=$'\t' read -r kind a b _ _ e; do
     case "$kind" in
-      module)
-        base_vendor_of["$a"]=$b
-        ;;
-      bench)
-        base_bench_pkg["$b"]=1
-        ;;
-      leak)
-        base_leak_main["$b"]=$e
-        ;;
+      module) base_vendor_of["$a"]=$b ;;
+      bench) base_bench_pkg["$b"]=1; base_mod_of["$b"]=$a ;;
+      leak) base_leak_main["$b"]=$e; base_mod_of["$b"]=$a ;;
     esac
   done < "$base_scan"
 fi
 
+pkgs=()
+mods=()
+imports=()
+leaks=()
 while IFS=$'\t' read -r kind a b c _ e; do
-  [ -n "${kind:-}" ] || continue
   case "$kind" in
-    bench)
-      valid_relpath "$a" || die "bad module path from scan"
-      valid_relpath "$b" || die "bad package path from scan"
-      vendor=${vendor_of[$a]:-0}
-      run_bench "$root" "$a" "$b" "$vendor" "$head_bench"
-      if [ "${base_bench_pkg[$b]:-}" = "1" ]; then
-        bvendor=${base_vendor_of[$a]:-0}
-        run_bench "$base_tree" "$a" "$b" "$bvendor" "$base_bench"
-      fi
-      ;;
-    leak)
-      valid_relpath "$a" || die "bad module path from scan"
-      valid_relpath "$b" || die "bad package path from scan"
-      vendor=${vendor_of[$a]:-0}
-      run_leak "$root" "$a" "$b" "$c" "$vendor" "$e" "$head_leak"
-      if [ -n "${base_leak_main[$b]+x}" ]; then
-        bvendor=${base_vendor_of[$a]:-0}
-        run_leak "$base_tree" "$a" "$b" "$c" "$bvendor" "${base_leak_main[$b]}" "$base_leak"
+    module) vendor_of["$a"]=$b ;;
+    bench|leak)
+      if ! usable_path "$a" || ! usable_path "$b"; then
+        [ "$kind" = leak ] || note "$c" bench "has a directory name AllocWatch cannot use"
+      elif [ "$kind" = bench ]; then
+        head_bench_pkg["$b"]=1
+        index_of["$c"]=${#pkgs[@]}
+        mods+=("$a"); pkgs+=("$b"); imports+=("$c")
+      else
+        leaks+=("$a"$'\t'"$b"$'\t'"$c"$'\t'"$e")
       fi
       ;;
   esac
 done < "$scan_file"
 
+for pkg in "${!base_bench_pkg[@]}"; do
+  [ -n "${head_bench_pkg[$pkg]:-}" ] || echo "AllocWatch: $pkg has benchmarks only on base, so they are not compared"
+done
+
+# The budget covers three stages: 60% for the benchmark rounds, up to 75% for
+# running noisy benchmarks again, and the rest for the leak check.
+budget_start=$SECONDS
+bench_stop=$((budget_start + budget_s * 60 / 100))
+recheck_stop=$((budget_start + budget_s * 75 / 100))
+leak_stop=$((budget_start + budget_s))
+
+broken=0
+unbuilt=0
+measured=0
+has_base=()
+cost=()
+queue=()
+for i in "${!pkgs[@]}"; do
+  pkg=${pkgs[$i]} mod=${mods[$i]} import=${imports[$i]}
+  has_base[$i]=${base_bench_pkg[$pkg]:-0}
+  cost[$i]=0
+  echo "AllocWatch: building $import"
+  build_test "$root" "$mod" "$pkg" "${vendor_of[$mod]:-0}" "$work/bin/$i.head"
+  head_error=$build_error
+  base_error=""
+  if [ "${has_base[$i]}" = 1 ]; then
+    bmod=${base_mod_of[$pkg]}
+    build_test "$base_tree" "$bmod" "$pkg" "${base_vendor_of[$bmod]:-0}" "$work/bin/$i.base"
+    base_error=$build_error
+  fi
+  if [ -n "$head_error" ] && [ "${has_base[$i]}" = 1 ] && [ -z "$base_error" ]; then
+    broken=$((broken + 1))
+    note "$import" broken "$head_error on head, but builds on base"
+  elif [ -n "$head_error" ]; then
+    unbuilt=$((unbuilt + 1))
+    note "$import" bench "$head_error"
+  elif [ -n "$base_error" ]; then
+    note "$import" bench "$base_error on base, so there is nothing to compare"
+    measured=$((measured + 1))
+  else
+    queue+=("$i")
+    measured=$((measured + 1))
+  fi
+done
+if [ "$measured" -eq 0 ] && [ "$broken" -eq 0 ] && [ "$unbuilt" -gt 0 ]; then
+  die "no package with benchmarks could be built here, so nothing was measured"
+fi
+
+# Every package gets a first round before any gets a second. When time runs out,
+# all of them have some samples instead of a few having all of them.
+rounds_done=$count
+for ((round = 1; round <= count && ${#queue[@]} > 0; round++)); do
+  echo "AllocWatch: benchmark round $round of $count"
+  next=()
+  left_in_round=${#queue[@]}
+  for i in "${queue[@]}"; do
+    left=$((bench_stop - SECONDS))
+    if [ "$round" -eq 1 ]; then
+      seconds=$((left / left_in_round))
+      [ "$seconds" -ge 10 ] || seconds=10
+    else
+      if [ "$left" -lt "${cost[$i]}" ]; then
+        rounds_done=$((round - 1 < rounds_done ? round - 1 : rounds_done))
+        continue
+      fi
+      seconds=$((left > 2 * cost[i] ? left : 2 * cost[i]))
+    fi
+    left_in_round=$((left_in_round - 1))
+    if run_pair "$i" "$round" "$seconds"; then
+      next+=("$i")
+    fi
+  done
+  queue=(${next[@]+"${next[@]}"})
+done
+if [ "$rounds_done" -lt "$count" ]; then
+  echo "AllocWatch: the time budget of $budget allowed only $rounds_done of $count rounds for some packages"
+fi
+
+compare_flags=(
+  -base-bench "$base_bench"
+  -head-bench "$head_bench"
+  -base-recheck "$base_again"
+  -head-recheck "$head_again"
+  -procs "$procs"
+  -notes "$notes"
+  -allocs-pct "$allocs_pct"
+  -allocs-min "$allocs_min"
+  -bytes-pct "$bytes_pct"
+  -bytes-min "$bytes_min"
+)
+
+# A rise that could be noise is measured again, alone and with the same number of
+# iterations on both sides. Setup work is spread over the iterations, so a side
+# that ran fewer of them looks like it allocates more.
+"$bin" noisy "${compare_flags[@]}" > "$work/noisy" || die "comparer failed to list noisy benchmarks"
+unchecked=0
+while IFS=$'\t' read -r import iterations name pattern <&3; do
+  if [ "$SECONDS" -ge "$recheck_stop" ]; then
+    unchecked=$((unchecked + 1))
+    continue
+  fi
+  echo "AllocWatch: measuring $import $name again, $iterations iterations each time"
+  i=${index_of[$import]}
+  args=(-test.bench="$pattern" -test.count=2 -test.benchtime="${iterations}x")
+  for ((round = 1; round <= count; round++)); do
+    left=$((recheck_stop - SECONDS + 5))
+    run_round "$root" "${pkgs[$i]}" "$import" "$work/bin/$i.head" "$left" "$head_again" "${args[@]}" || break
+    run_round "$base_tree" "${pkgs[$i]}" "$import" "$work/bin/$i.base" "$left" "$base_again" "${args[@]}" || break
+  done
+done 3< "$work/noisy"
+if [ "$unchecked" -gt 0 ]; then
+  echo "AllocWatch: no time left to measure $unchecked noisy benchmark(s) again"
+fi
+
+left_in_stage=${#leaks[@]}
+for row in ${leaks[@]+"${leaks[@]}"}; do
+  IFS=$'\t' read -r mod pkg import has_main <<<"$row"
+  seconds=$(((leak_stop - SECONDS) / (2 * left_in_stage)))
+  left_in_stage=$((left_in_stage - 1))
+  [ "$seconds" -ge 10 ] || seconds=10
+  [ "$seconds" -le 300 ] || seconds=300
+  if [ "$SECONDS" -ge "$leak_stop" ]; then
+    leak_row "$import" "$pkg" 0 missing "$head_leak"
+    note "$import" leak "leak check skipped: no time left in the budget of $budget"
+    continue
+  fi
+  echo "AllocWatch: leak check $import"
+  check_leak "$mod" "$pkg" "$import" "$has_main" "$seconds"
+done
+
+profile_seconds=$((leak_stop - SECONDS))
+[ "$profile_seconds" -ge 120 ] || profile_seconds=120
+
+# This stage has its own budget, ALLOCWATCH_STATIC_BUDGET.
 findings_file="$work/findings.json"
 echo "AllocWatch: static analysis"
 if ! "$bin" analyze -root "$root" -base-root "$base_tree" -work "$work/analyze" -out "$findings_file"; then
@@ -366,18 +569,11 @@ if ! "$bin" analyze -root "$root" -base-root "$base_tree" -work "$work/analyze" 
 fi
 
 set +e
-"$bin" report \
+"$bin" report "${compare_flags[@]}" \
   -root "$root" \
-  -base-bench "$base_bench" \
-  -head-bench "$head_bench" \
-  -procs "${GOMAXPROCS:-$(nproc)}" \
   -base-leak "$base_leak" \
   -head-leak "$head_leak" \
   -findings "$findings_file" \
-  -allocs-pct "$allocs_pct" \
-  -allocs-min "$allocs_min" \
-  -bytes-pct "$bytes_pct" \
-  -bytes-min "$bytes_min" \
   -leak-slack "$leak_slack" \
   -json "$out_dir/report.json" \
   -html "$out_dir/report.html" \
@@ -389,11 +585,17 @@ set +e
   -repo-url "$repo_url" \
   -workspace "$workspace" \
   -profiles "$out_dir/profiles" \
+  -profile-seconds "$profile_seconds" \
   -base-root "$base_tree"
 rc=$?
 set -e
 if [ "$rc" -gt 1 ]; then
   die "comparer failed with exit $rc"
+fi
+if [ "$rc" -eq 0 ] && [ "$broken" -gt 0 ]; then
+  # The report format has no verdict for "could not tell", and "pass" is wrong.
+  rm -f "$out_dir/report.json" "$out_dir/report.html"
+  die "benchmarks in $broken package(s) work on base and not on head. The lines above say why."
 fi
 echo "AllocWatch: wrote $out_dir/report.json and $out_dir/report.html"
 upload_report

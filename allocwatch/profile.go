@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -113,10 +114,10 @@ func runMemProfile(root string, b BenchJS, iter int, out string) error {
 	defer cancel()
 	args := profileArgs(b.Name, iter, out)
 	// -memprofile makes go test keep the test binary in the package directory.
-	args = append(args[:1:1], append([]string{"-o", bin.Name()}, args[1:]...)...)
+	args = append(args[:1:1], append([]string{"-vet=off", "-o", bin.Name()}, args[1:]...)...)
 	cmd := exec.CommandContext(ctx, "go", args...)
 	cmd.Dir = pkgDir
-	cmd.Env = append(os.Environ(), "GOWORK="+goWorkFor(root))
+	cmd.Env = append(os.Environ(), "GOWORK="+goWorkFor(root, pkgDir))
 	if text, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("%w: %s", err, lastBytes(string(text), 300))
 	}
@@ -131,9 +132,22 @@ func runMemProfile(root string, b BenchJS, iter int, out string) error {
 	return os.WriteFile(out, trimmed, 0o600)
 }
 
-func goWorkFor(root string) string {
-	if path := filepath.Join(root, "go.work"); fileExists(path) {
-		return path
+// goWorkFor returns the go.work that lists the module of pkgDir, or "off".
+func goWorkFor(root, pkgDir string) string {
+	work := filepath.Join(root, "go.work")
+	if !fileExists(work) {
+		return "off"
+	}
+	modDir, _, err := nearestModule(root, pkgDir)
+	if err != nil {
+		return work
+	}
+	cmd := exec.Command("go", "list", "-m", "-f", "{{.Dir}}")
+	cmd.Dir = filepath.Dir(work)
+	cmd.Env = append(os.Environ(), "GOWORK="+work)
+	text, err := cmd.Output()
+	if err != nil || slices.Contains(strings.Split(strings.TrimSpace(string(text)), "\n"), modDir) {
+		return work
 	}
 	return "off"
 }

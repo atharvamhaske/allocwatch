@@ -64,3 +64,52 @@ func TestLoadLeakFile(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 }
+
+func TestReportSaysWhatWasNotMeasured(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "go.mod"), "module example.com/demo\n")
+	notes := filepath.Join(root, "notes")
+	writeFile(t, notes, "example.com/demo/a\tbench\tran out of time after 30s\nexample.com/demo/b\tbroken\tdoes not build on head, but builds on base\n")
+	loaded, err := loadNotes(notes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := ReportInput{
+		Root: root, Thresholds: DefaultThresholds(), Notes: loaded,
+		// a stopped on head before this one ran, so it was not removed.
+		BaseBench: []BenchRun{run("example.com/demo/a", "BenchmarkLate", 3, 240), run("example.com/demo/c", "BenchmarkGone", 3, 240)},
+		HeadBench: []BenchRun{{Package: "example.com/demo/c", Name: "BenchmarkPool", Samples: allocRuns(0, 9, 3, 1, 7)[0].Samples}},
+	}
+	in.BaseBench = append(in.BaseBench, BenchRun{Package: "example.com/demo/c", Name: "BenchmarkPool", Samples: allocRuns(0, 8, 1, 2, 0)[0].Samples})
+	var buf bytes.Buffer
+	failed, err := WriteReport(&buf, in)
+	if err != nil || failed {
+		t.Fatalf("failed %v, %v", failed, err)
+	}
+	out := buf.String()
+	for _, want := range []string{
+		"### AllocWatch: could not finish",
+		"- `example.com/demo/a`: ran out of time after 30s",
+		"- `example.com/demo/b`: does not build on head, but builds on base",
+		"No head result for example.com/demo/c BenchmarkGone",
+		"Noisy benchmark example.com/demo/c BenchmarkPool: allocs/op varies too much between runs to call it a regression (base 0 to 8, head 0 to 9).",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "BenchmarkLate") || strings.Contains(out, "AllocWatch: passed") {
+		t.Errorf("unexpected text in:\n%s", out)
+	}
+	doc, _, err := BuildDocument(in, ReportMeta{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Skipped) != 2 || doc.Skipped[0].Package != "example.com/demo/a" {
+		t.Errorf("skipped = %+v", doc.Skipped)
+	}
+	writeFile(t, notes, "one field\n")
+	if _, err := loadNotes(notes); err == nil {
+		t.Error("a broken notes file must not be read as no notes")
+	}
+}

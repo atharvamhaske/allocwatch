@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 )
 
@@ -17,8 +18,62 @@ type ReportInput struct {
 	Thresholds     Thresholds
 	LeakSlack      int
 	SkippedLeak    []string
+	Notes          []Note
 	Findings       []Finding
 	AnalyzeSkipped []string
+	// Rechecks replace the samples of the benchmarks they hold. Both sides of
+	// those ran the same number of iterations, so setup work weighs the same.
+	BaseRecheck []BenchRun
+	HeadRecheck []BenchRun
+}
+
+// Note is a package that could not be fully measured, and why.
+type Note struct {
+	Package string
+	Kind    string
+	Reason  string
+}
+
+const (
+	noteBench = "bench"
+	noteLeak  = "leak"
+	// noteBroken is a package that works on base and not on head.
+	noteBroken = "broken"
+)
+
+// withRecheck swaps in the second measurement of each benchmark that has one on
+// both sides.
+func withRecheck(runs, recheck, other []BenchRun) []BenchRun {
+	out := slices.Clone(runs)
+	for i, r := range out {
+		sameKey := func(b BenchRun) bool { return b.Key() == r.Key() }
+		at := slices.IndexFunc(recheck, sameKey)
+		if at >= 0 && slices.ContainsFunc(other, sameKey) {
+			out[i] = recheck[at]
+		}
+	}
+	return out
+}
+
+func (in ReportInput) noteFor(pkg, kind string) string {
+	for _, n := range in.Notes {
+		if n.Package == pkg && n.Kind == kind {
+			return n.Reason
+		}
+	}
+	return ""
+}
+
+// compare matches the two sides. A package that stopped early is missing rows on
+// one side by accident, so those rows are not reported as added or removed.
+func (in ReportInput) compare() []BenchCompare {
+	cmps := CompareRuns(
+		withRecheck(in.BaseBench, in.BaseRecheck, in.HeadRecheck),
+		withRecheck(in.HeadBench, in.HeadRecheck, in.BaseRecheck), in.Thresholds)
+	return slices.DeleteFunc(cmps, func(c BenchCompare) bool {
+		return c.Status != "compared" &&
+			(in.noteFor(c.Package, noteBench) != "" || in.noteFor(c.Package, noteBroken) != "")
+	})
 }
 
 // WriteReport prints regression lines, a table, hints, annotations and a
@@ -28,7 +83,8 @@ func WriteReport(w io.Writer, in ReportInput) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	cmps := CompareRuns(in.BaseBench, in.HeadBench, in.Thresholds)
+	cmps := in.compare()
+	broken := slices.ContainsFunc(in.Notes, func(n Note) bool { return n.Kind == noteBroken })
 	for i := range cmps {
 		if loc, ok := lookupLoc(locs, cmps[i].Package, cmps[i].Name); ok {
 			cmps[i].File = loc.File
@@ -72,8 +128,10 @@ func WriteReport(w io.Writer, in ReportInput) (bool, error) {
 		findings = append(findings, line)
 	}
 
-	if len(findings) == 0 {
+	if len(findings) == 0 && len(in.Notes) == 0 {
 		fmt.Fprintln(w, "No allocation or goroutine regression.")
+	} else if len(findings) == 0 {
+		fmt.Fprintln(w, "No allocation or goroutine regression in the packages that could be measured.")
 	}
 	fmt.Fprintln(w)
 
@@ -139,6 +197,8 @@ func WriteReport(w io.Writer, in ReportInput) (bool, error) {
 				status = "skipped TestMain"
 			} else if h.Status == "" && b.Status == "" {
 				status = "missing"
+			} else if h.Status == "missing" {
+				status = "not measured"
 			}
 			fmt.Fprintf(w, "%-40s %10s %10s %s\n",
 				trimField(pkg, 40), leakCell(b), leakCell(h), status)
@@ -161,7 +221,10 @@ func WriteReport(w io.Writer, in ReportInput) (bool, error) {
 	for _, pkg := range in.SkippedLeak {
 		fmt.Fprintf(w, "Leak check skipped for %s: package already has TestMain.\n", pkg)
 	}
-	if len(cmps) > 0 || len(in.SkippedLeak) > 0 {
+	for _, n := range in.Notes {
+		fmt.Fprintf(w, "Not fully measured: %s: %s.\n", n.Package, n.Reason)
+	}
+	if len(cmps) > 0 || len(in.SkippedLeak) > 0 || len(in.Notes) > 0 {
 		fmt.Fprintln(w)
 	}
 
@@ -213,10 +276,22 @@ func WriteReport(w io.Writer, in ReportInput) (bool, error) {
 		}
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "Fix the extra allocations, the leaked goroutine, or the new static analysis finding, then push again.")
+	} else if broken {
+		fmt.Fprintln(w, "### AllocWatch: could not finish")
+		fmt.Fprintln(w)
+		fmt.Fprintln(w, "Some benchmarks work on base and not on this change, so AllocWatch cannot compare them.")
 	} else {
 		fmt.Fprintln(w, "### AllocWatch: passed")
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "No benchmark rose past the allocation threshold, no new goroutine leak was found, and static analysis found nothing new.")
+	}
+	if len(in.Notes) > 0 {
+		fmt.Fprintln(w)
+		fmt.Fprintln(w, "Not fully measured:")
+		fmt.Fprintln(w)
+		for _, n := range in.Notes {
+			fmt.Fprintf(w, "- `%s`: %s\n", n.Package, n.Reason)
+		}
 	}
 	fmt.Fprintln(w, "::end-sandbox-summary::")
 	return failed, nil
@@ -279,7 +354,7 @@ func addedRemovedNotes(cmps []BenchCompare) []string {
 		case "added":
 			notes = append(notes, fmt.Sprintf("Added benchmark %s %s (no base result to compare).", c.Package, c.Name))
 		case "removed":
-			notes = append(notes, fmt.Sprintf("Removed benchmark %s %s (not treated as a regression).", c.Package, c.Name))
+			notes = append(notes, fmt.Sprintf("No head result for %s %s: it was removed or skipped (not treated as a regression).", c.Package, c.Name))
 		}
 	}
 	return notes
@@ -317,7 +392,34 @@ func sanitizeAnnotation(msg string) string {
 	return msg
 }
 
+// loadNotes reads the packages the runner could not measure, one per line:
+// import path, kind, reason.
+func loadNotes(path string) ([]Note, error) {
+	if path == "" {
+		return nil, nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var out []Note
+	for _, line := range strings.Split(string(data), "\n") {
+		if line == "" {
+			continue
+		}
+		parts := strings.SplitN(line, "\t", 3)
+		if len(parts) < 3 {
+			return nil, fmt.Errorf("bad note line %q", line)
+		}
+		out = append(out, Note{Package: parts[0], Kind: parts[1], Reason: parts[2]})
+	}
+	return out, nil
+}
+
 func loadBenchFile(path string, procs int) ([]BenchRun, error) {
+	if path == "" {
+		return nil, nil
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err

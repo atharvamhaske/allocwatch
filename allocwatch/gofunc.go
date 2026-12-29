@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -25,13 +26,14 @@ func addFollowUp(root string, doc *Document, meta ReportMeta) {
 
 	used := map[string]bool{}
 	profiled := 0
+	stop := time.Now().Add(meta.ProfileTime)
 	for i := range doc.Benchmarks {
 		b := &doc.Benchmarks[i]
 		if b.Verdict != "regressed" {
 			continue
 		}
 		b.Reproduce = reproduceCommand(*b)
-		if meta.ProfileDir == "" || profiled == maxProfiled {
+		if meta.ProfileDir == "" || profiled == maxProfiled || time.Now().After(stop) {
 			continue
 		}
 		profiled++

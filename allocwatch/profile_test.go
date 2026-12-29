@@ -151,3 +151,22 @@ func TestKeepAllocTypesRejectsGarbage(t *testing.T) {
 		}
 	}
 }
+
+func TestGoWorkFor(t *testing.T) {
+	root := t.TempDir()
+	writeFiles(t, root, map[string]string{
+		"app/go.mod": "module example.com/app\n\ngo 1.21\n", "app/in/a.go": "package in\n",
+		"tools/go.mod": "module example.com/tools\n\ngo 1.21\n",
+	})
+	if got := goWorkFor(root, filepath.Join(root, "app")); got != "off" {
+		t.Errorf("without go.work: %q", got)
+	}
+	work := filepath.Join(root, "go.work")
+	writeFile(t, work, "go 1.21\n\nuse ./app\n")
+	if got := goWorkFor(root, filepath.Join(root, "app", "in")); got != work {
+		t.Errorf("listed module: %q", got)
+	}
+	if got := goWorkFor(root, filepath.Join(root, "tools")); got != "off" {
+		t.Errorf("module that go.work does not list: %q", got)
+	}
+}

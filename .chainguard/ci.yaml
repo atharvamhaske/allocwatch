@@ -16,6 +16,9 @@ environment:
     ALLOCWATCH_BYTES_PCT: "10"
     ALLOCWATCH_BYTES_MIN: "64"
     ALLOCWATCH_GOROUTINE_SLACK: "0"
+    # Benchmarks and leak checks stop after this. Together with the static budget
+    # it has to stay below the check timeout.
+    ALLOCWATCH_BUDGET: "18m"
     ALLOCWATCH_VET: "1"
     ALLOCWATCH_STATICCHECK: "1"
     ALLOCWATCH_GOVULNCHECK: "1"
