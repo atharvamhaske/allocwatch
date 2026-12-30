@@ -44,6 +44,8 @@ type AnalyzeConfig struct {
 type AnalyzeResult struct {
 	Findings []Finding `json:"findings"`
 	Skipped  []string  `json:"skipped"`
+	// Ran has the analyzers that finished on head for at least one module.
+	Ran []string `json:"ran"`
 }
 
 func envOn(name string, fallback bool) bool {
@@ -191,13 +193,16 @@ func RunAnalysis(cfg AnalyzeConfig) (AnalyzeResult, error) {
 // is left out and counted in a skip note.
 func compareSides(list []analyzer, root string, mods []Module, baseRoot string, baseMods []Module, change *Change) AnalyzeResult {
 	onBase := func(file string) bool { return fileExists(filepath.Join(baseRoot, filepath.FromSlash(file))) }
-	out := AnalyzeResult{Findings: []Finding{}, Skipped: []string{}}
+	out := AnalyzeResult{Findings: []Finding{}, Skipped: []string{}, Ran: []string{}}
 	for _, a := range list {
 		var skipped skips
+		ran := false
 		for _, m := range mods {
 			head, err := a.run(root, m)
 			if err != nil {
 				skipped.add(m, err.Error())
+			} else if len(m.Dirs) > 0 || a.name == "tidy" {
+				ran = true
 			}
 			if len(head) == 0 {
 				continue
@@ -239,6 +244,9 @@ func compareSides(list []analyzer, root string, mods []Module, baseRoot string, 
 				rows = known
 			}
 			out.Findings = append(out.Findings, rows...)
+		}
+		if ran {
+			out.Ran = append(out.Ran, a.name)
 		}
 		out.Skipped = append(out.Skipped, skipped.notes(a.name, len(mods))...)
 	}

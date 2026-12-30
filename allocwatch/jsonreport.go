@@ -251,16 +251,10 @@ func BuildDocument(in ReportInput, meta ReportMeta) (Document, bool, error) {
 
 	if failed {
 		doc.Verdict = "fail"
-		doc.Hints = []string{
-			"Open the listed benchmark and look for new allocations on that path.",
-			"Common causes are fmt.Sprintf, extra slice or string copies, a dropped sync.Pool, or a bytes and string conversion inside a loop.",
-			"For a goroutine leak, close servers and channels, and wait for every goroutine the test starts.",
-			"A new static analysis finding is one that was not present on the base commit. Existing findings stay in the report and do not fail the check.",
-			"ns/op is shown for context. AllocWatch does not fail a pull request because a benchmark got slower.",
-		}
+		doc.Hints = fixHints(cmps, leaks, in.Findings)
 	} else {
 		doc.Verdict = "pass"
-		doc.Hints = []string{"No benchmark rose past the allocation threshold, no new goroutine leak was found, and static analysis found nothing new."}
+		doc.Hints = in.passLines(cmps)
 	}
 
 	addFollowUp(in.Root, &doc, meta)

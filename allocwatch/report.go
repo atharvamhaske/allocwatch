@@ -22,6 +22,7 @@ type ReportInput struct {
 	Notes          []Note
 	Findings       []Finding
 	AnalyzeSkipped []string
+	AnalyzersRan   []string
 	// Rechecks replace the samples of the benchmarks they hold. Both sides of
 	// those ran the same number of iterations, so setup work weighs the same.
 	BaseRecheck []BenchRun
@@ -77,6 +78,59 @@ func (in ReportInput) compare() []BenchCompare {
 	})
 }
 
+// passLines says what a passing run looked at, and nothing about the rest.
+func (in ReportInput) passLines(cmps []BenchCompare) []string {
+	lines := []string{"No benchmark was compared.", "No goroutine counts were compared.", "No static analysis ran."}
+	if slices.ContainsFunc(cmps, func(c BenchCompare) bool { return c.Status == "compared" }) {
+		lines[0] = "No benchmark rose past the allocation threshold."
+	}
+	if slices.ContainsFunc(in.HeadLeaks, func(r LeakResult) bool { return r.Status == "measured" }) {
+		lines[1] = "No new goroutine leak was found."
+	}
+	if n := len(in.AnalyzersRan); n > 0 {
+		names := strings.Join(in.AnalyzersRan, ", ")
+		if last := strings.LastIndex(names, ", "); last >= 0 {
+			names = names[:last] + " and" + names[last+1:]
+		}
+		lines[2] = "New findings from " + names + ": none."
+	}
+	return lines
+}
+
+// fixHints has advice only for the kinds of things that failed.
+func fixHints(cmps []BenchCompare, leaks []LeakFinding, findings []Finding) []string {
+	var out []string
+	if slices.ContainsFunc(cmps, BenchCompare.Failed) {
+		out = append(out,
+			"Open the listed benchmark and look for new allocations on that path.",
+			"Common causes are fmt.Sprintf, extra slice or string copies, a dropped sync.Pool, or a bytes and string conversion inside a loop.",
+			"ns/op is shown for context. AllocWatch does not fail a pull request because a benchmark got slower.")
+	}
+	if len(leaks) > 0 {
+		out = append(out, "For a goroutine leak, close servers and channels, and wait for every goroutine the test starts.")
+	}
+	if len(newFindings(findings)) > 0 {
+		out = append(out, "A new static analysis finding is one that was not present on the base commit. Existing findings stay in the report and do not fail the check.")
+	}
+	return out
+}
+
+// maxListed keeps the summary readable. The log and the report have every row.
+const maxListed = 20
+
+func writeList(w io.Writer, title string, rows []string) {
+	if len(rows) == 0 {
+		return
+	}
+	fmt.Fprintf(w, "\n%s\n\n", title)
+	for _, row := range rows[:min(len(rows), maxListed)] {
+		fmt.Fprintf(w, "- %s\n", row)
+	}
+	if more := len(rows) - maxListed; more > 0 {
+		fmt.Fprintf(w, "- and %d more in the log\n", more)
+	}
+}
+
 // WriteReport prints regression lines, a table, hints, annotations and a
 // Checks summary. It returns true when the check should fail.
 func WriteReport(w io.Writer, in ReportInput) (bool, error) {
@@ -124,7 +178,7 @@ func WriteReport(w io.Writer, in ReportInput) (bool, error) {
 		findings = append(findings, line)
 	}
 
-	if len(findings) == 0 && len(in.Notes) == 0 {
+	if len(findings) == 0 && len(in.Notes)+len(in.SkippedLeak) == 0 {
 		fmt.Fprintln(w, "No allocation or goroutine regression.")
 	} else if len(findings) == 0 {
 		fmt.Fprintln(w, "No allocation or goroutine regression in the packages that could be measured.")
@@ -233,10 +287,9 @@ func WriteReport(w io.Writer, in ReportInput) (bool, error) {
 	}
 
 	if failed {
-		fmt.Fprintln(w, "Fix hint: open the listed benchmark and look for new allocations on that path.")
-		fmt.Fprintln(w, "Common causes are fmt.Sprintf, extra slice or string copies, a dropped sync.Pool,")
-		fmt.Fprintln(w, "or a bytes/string conversion inside a loop. Reuse buffers and rerun with -benchmem.")
-		fmt.Fprintln(w, "For a goroutine leak, close servers and channels, and wait for every goroutine the test starts.")
+		for _, hint := range fixHints(cmps, leaks, in.Findings) {
+			fmt.Fprintln(w, "Fix hint: "+hint)
+		}
 		fmt.Fprintln(w)
 	}
 
@@ -280,7 +333,17 @@ func WriteReport(w io.Writer, in ReportInput) (bool, error) {
 			fmt.Fprintf(w, "- %s\n", codeSpan(line))
 		}
 		fmt.Fprintln(w)
-		fmt.Fprintln(w, "Fix the extra allocations, the leaked goroutine, or the new static analysis finding, then push again.")
+		var fix []string
+		if slices.ContainsFunc(cmps, BenchCompare.Failed) {
+			fix = append(fix, "the extra allocations")
+		}
+		if len(leaks) > 0 {
+			fix = append(fix, "the leaked goroutines")
+		}
+		if len(newStatic) > 0 {
+			fix = append(fix, "the new static analysis findings")
+		}
+		fmt.Fprintf(w, "Fix %s, then push again.\n", strings.Join(fix, " and "))
 	} else if broken {
 		fmt.Fprintln(w, "### AllocWatch: could not finish")
 		fmt.Fprintln(w)
@@ -288,16 +351,20 @@ func WriteReport(w io.Writer, in ReportInput) (bool, error) {
 	} else {
 		fmt.Fprintln(w, "### AllocWatch: passed")
 		fmt.Fprintln(w)
-		fmt.Fprintln(w, "No benchmark rose past the allocation threshold, no new goroutine leak was found, and static analysis found nothing new.")
+		fmt.Fprintln(w, strings.Join(in.passLines(cmps), " "))
 	}
-	if len(in.Notes) > 0 {
-		fmt.Fprintln(w)
-		fmt.Fprintln(w, "Not fully measured:")
-		fmt.Fprintln(w)
-		for _, n := range in.Notes {
-			fmt.Fprintf(w, "- %s: %s\n", codeSpan(n.Package), markdownText(n.Reason))
-		}
+	var unmeasured, unanalyzed []string
+	for _, n := range in.Notes {
+		unmeasured = append(unmeasured, codeSpan(n.Package)+": "+markdownText(n.Reason))
 	}
+	for _, pkg := range in.SkippedLeak {
+		unmeasured = append(unmeasured, codeSpan(pkg)+": leak check skipped: the package has its own TestMain")
+	}
+	for _, note := range in.AnalyzeSkipped {
+		unanalyzed = append(unanalyzed, markdownText(strings.TrimPrefix(note, "Skipped: ")))
+	}
+	writeList(w, "Not fully measured:", unmeasured)
+	writeList(w, "Not fully analyzed:", unanalyzed)
 	fmt.Fprintln(w, "::end-sandbox-summary::")
 	return failed, nil
 }

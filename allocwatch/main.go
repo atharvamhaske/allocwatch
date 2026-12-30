@@ -391,6 +391,7 @@ func cmdReport(args []string) (int, error) {
 	}
 	in.Findings = analyzed.Findings
 	in.AnalyzeSkipped = analyzed.Skipped
+	in.AnalyzersRan = analyzed.Ran
 	for _, r := range in.HeadLeaks {
 		if r.Status == "skipped-testmain" {
 			in.SkippedLeak = append(in.SkippedLeak, r.Package)

@@ -288,6 +288,9 @@ func TestModuleWithoutPackagesIsClean(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if strings.Join(res.Ran, " ") != "vet staticcheck govulncheck tidy race" && !strings.Contains(notesOf(res), "not") {
+		t.Errorf("ran %q", res.Ran)
+	}
 	if strings.Contains(notesOf(res), "assets") || strings.Contains(notesOf(res), "matched no packages") {
 		t.Errorf("an empty module is not a problem: %q", res.Skipped)
 	}

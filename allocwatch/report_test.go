@@ -131,6 +131,74 @@ func reportText(t *testing.T, in ReportInput) (string, Document) {
 	return buf.String(), doc
 }
 
+func summaryOf(text string) string {
+	_, summary, _ := strings.Cut(text, "::sandbox-summary::")
+	return summary
+}
+
+func TestPassSummaryClaimsOnlyWhatRan(t *testing.T) {
+	same := []BenchRun{run("example.com/demo", "BenchmarkEncode", 3, 240)}
+	leak := []LeakResult{{Package: "example.com/demo", Dir: ".", Status: "measured"}}
+	text, doc := reportText(t, ReportInput{BaseBench: same, HeadBench: same, BaseLeaks: leak, HeadLeaks: leak, AnalyzersRan: []string{"vet", "staticcheck", "tidy"}})
+	want := "No benchmark rose past the allocation threshold. No new goroutine leak was found. New findings from vet, staticcheck and tidy: none."
+	if !strings.Contains(summaryOf(text), want) || strings.Join(doc.Hints, " ") != want || strings.Contains(text, "Not fully") {
+		t.Errorf("want %q in\n%s\n%q", want, text, doc.Hints)
+	}
+
+	in := ReportInput{
+		HeadLeaks:      []LeakResult{{Package: "example.com/demo", Dir: ".", Status: "skipped-testmain"}},
+		SkippedLeak:    []string{"example.com/demo"},
+		AnalyzeSkipped: []string{"Skipped: vet: all 2 modules: `go vet` is missing"},
+	}
+	for i := 0; i < maxListed+3; i++ {
+		in.Notes = append(in.Notes, Note{Package: "example.com/demo/x", Kind: noteBench, Reason: "does not build"})
+	}
+	text, doc = reportText(t, in)
+	for _, want := range []string{
+		"No benchmark was compared. No goroutine counts were compared. No static analysis ran.",
+		"\nNot fully measured:\n\n- `example.com/demo/x`: does not build\n", "- and 4 more in the log\n",
+		"\nNot fully analyzed:\n\n- vet: all 2 modules: ",
+	} {
+		if !strings.Contains(summaryOf(text), want) {
+			t.Errorf("the summary does not say %q:\n%s", want, summaryOf(text))
+		}
+	}
+	if doc.Hints[2] != "No static analysis ran." {
+		t.Errorf("hints %q", doc.Hints)
+	}
+}
+
+func TestHintsMatchWhatFailed(t *testing.T) {
+	low, high := []BenchRun{run("p", "BenchmarkA", 3, 240)}, []BenchRun{run("p", "BenchmarkA", 9, 240)}
+	leaks := []LeakResult{{Package: "p", Dir: ".", Delta: 1, Status: "measured"}}
+	for name, c := range map[string]struct {
+		in   ReportInput
+		want []string
+		not  []string
+	}{
+		"allocations": {ReportInput{BaseBench: low, HeadBench: high}, []string{"new allocations on that path", "Fix the extra allocations, then"}, []string{"goroutine leak, close", "one that was not present"}},
+		"leak":        {ReportInput{HeadLeaks: leaks}, []string{"goroutine leak, close", "Fix the leaked goroutines, then"}, []string{"new allocations", "one that was not present"}},
+		"finding": {ReportInput{Findings: []Finding{{File: "a.go", Analyzer: "vet", Rule: "printf", Message: "m", Status: "new"}}},
+			[]string{"one that was not present", "Fix the new static analysis findings, then"}, []string{"new allocations", "goroutine leak, close"}},
+	} {
+		text, doc := reportText(t, c.in)
+		hints := strings.Join(doc.Hints, "\n")
+		for _, want := range c.want {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s: the log does not say %q", name, want)
+			}
+		}
+		if !strings.Contains(hints, c.want[0]) {
+			t.Errorf("%s: the report does not say %q", name, c.want[0])
+		}
+		for _, not := range c.not {
+			if strings.Contains(text, not) || strings.Contains(hints, not) {
+				t.Errorf("%s: unrelated advice %q", name, not)
+			}
+		}
+	}
+}
+
 func TestTableKeepsLongNames(t *testing.T) {
 	const name = "BenchmarkEncodeWithAVeryLongNameThatWasCutBefore/size-1048576"
 	pkg := "example.com/" + strings.Repeat("deep/", 12) + "demo"
