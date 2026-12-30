@@ -279,19 +279,35 @@ why_no_build() {
 # build_test compiles the tests of one package. Every round then runs the same
 # binary, and a compile error is not mistaken for a failing benchmark. Vet runs in
 # the static analysis stage, so a printf mistake is a finding and not a failed build.
+# One build gets at most half of the time that is left for all of them. It sets
+# build_late when that was not enough, which says nothing about the code.
 build_test() {
-  local tree=$1 mod=$2 pkg=$3 vendor=$4 out=$5 log="$work/build.log"
+  local tree=$1 mod=$2 pkg=$3 vendor=$4 out=$5 log="$work/build.log" rc=0 seconds=$(((build_stop - SECONDS) / 2))
   build_error=""
-  if (
+  build_late=0
+  if [ "$SECONDS" -ge "$build_stop" ]; then
+    build_error="no time left to build it"
+    build_late=1
+    return 0
+  fi
+  [ "$seconds" -ge 5 ] || seconds=5
+  intact "$bin"
+  (
     cd "$(in_tree "$tree" "$pkg")" || exit 1
     use_module "$tree" "$mod" "$vendor"
-    go test -c -vet=off -o "$out" .
-  ) > "$log" 2>&1 < /dev/null; then
+    "$bin" limit "$seconds" go test -c -vet=off -o "$out" .
+  ) > "$log" 2>&1 < /dev/null || rc=$?
+  if [ "$rc" -eq 0 ]; then
     if [ -x "$out" ]; then
       seal "$out"
     else
       build_error="has no test files for this platform"
     fi
+    return 0
+  fi
+  if [ "$rc" -eq 124 ]; then
+    build_error="did not build in ${seconds}s"
+    build_late=1
     return 0
   fi
   build_error=$(why_no_build "$(in_tree "$tree" "$pkg")" "$log")
@@ -485,7 +501,7 @@ run_pair() {
 # leak_sites, or leak_error when there is no trustworthy number.
 run_leak() {
   local tree=$1 mod=$2 pkg=$3 vendor=$4 seconds=$5
-  local dir result="$work/leak.stacks" log="$work/leak.log" status
+  local dir result="$work/leak.stacks" log="$work/leak.log" status rc=0
   dir=$(in_tree "$tree" "$pkg")
   leak_error=""
   leak_delta=0
@@ -498,16 +514,17 @@ run_leak() {
     leak_error=$status
     return 0
   fi
-  if ! (
+  (
     cd "$dir" || exit 1
     use_module "$tree" "$mod" "$vendor"
     # go vet does not see overlay files and fails with "no such file".
     # The leak run only needs the test binary, so vet stays off here.
     # The stacks need full paths and the goroutines that led to each one.
     export GODEBUG="${GODEBUG:+$GODEBUG,}tracebackancestors=5"
-    go test -count=1 -vet=off -trimpath=false -timeout "${seconds}s" -overlay "$work/overlay.json" .
-  ) > "$log" 2>&1 < /dev/null; then
-    if grep -aq '^panic: test timed out after' "$log"; then
+    "$bin" limit $((seconds + 30)) go test -count=1 -vet=off -trimpath=false -timeout "${seconds}s" -overlay "$work/overlay.json" .
+  ) > "$log" 2>&1 < /dev/null || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    if [ "$rc" -eq 124 ] || grep -aq '^panic: test timed out after' "$log"; then
       leak_error="tests did not finish in ${seconds}s"
       return 0
     elif grep -aq -e '\[build failed\]' -e '\[setup failed\]' "$log"; then
@@ -630,9 +647,11 @@ for pkg in "${!base_bench_pkg[@]}"; do
   [ -n "${head_bench_pkg[$pkg]:-}" ] || echo "AllocWatch: $pkg has benchmarks only on base, so they are not compared"
 done
 
-# The budget covers three stages: 60% for the benchmark rounds, up to 75% for
-# running noisy benchmarks again, and the rest for the leak check.
+# The budget covers four stages: up to 35% for the builds, 60% for the benchmark
+# rounds, up to 75% for running noisy benchmarks again, and the rest for the leak
+# check.
 budget_start=$SECONDS
+build_stop=$((budget_start + budget_s * 35 / 100))
 bench_stop=$((budget_start + budget_s * 60 / 100))
 recheck_stop=$((budget_start + budget_s * 75 / 100))
 leak_stop=$((budget_start + budget_s))
@@ -647,20 +666,21 @@ for i in "${!pkgs[@]}"; do
   cost[$i]=0
   echo "AllocWatch: building $import"
   build_test "$root" "$mod" "$pkg" "${vendor_of[$mod]:-0}" "$work/bin/$i.head"
-  head_error=$build_error
-  base_error=""
+  head_error=$build_error head_late=$build_late
+  base_error="" more_time=""
   if [ "${has_base[$i]}" = 1 ]; then
     bmod=${base_mod_of[$pkg]}
     build_test "$base_tree" "$bmod" "$pkg" "${base_vendor_of[$bmod]:-0}" "$work/bin/$i.base"
     base_error=$build_error
   fi
-  if [ -n "$head_error" ] && [ "${has_base[$i]}" = 1 ] && [ -z "$base_error" ]; then
+  [ "$head_late" = 0 ] && [ "$build_late" = 0 ] || more_time=" (raise ALLOCWATCH_BUDGET)"
+  if [ -n "$head_error" ] && [ "$head_late" = 0 ] && [ "${has_base[$i]}" = 1 ] && [ -z "$base_error" ]; then
     broken=$((broken + 1))
     note "$import" broken "$head_error on head, but builds on base"
   elif [ -n "$head_error" ]; then
-    note "$import" bench "$head_error"
+    note "$import" bench "$head_error$more_time"
   elif [ -n "$base_error" ]; then
-    note "$import" bench "$base_error on base, so there is nothing to compare"
+    note "$import" bench "$base_error on base, so there is nothing to compare$more_time"
   else
     queue+=("$i")
   fi
@@ -675,10 +695,13 @@ for ((round = 1; round <= count && ${#queue[@]} > 0; round++)); do
   left_in_round=${#queue[@]}
   for i in "${queue[@]}"; do
     left=$((bench_stop - SECONDS))
-    if [ "$round" -eq 1 ]; then
+    if [ "$left" -le 0 ] && [ "$round" -eq 1 ]; then
+      note "${imports[$i]}" bench "no time left to run its benchmarks (raise ALLOCWATCH_BUDGET or lower ALLOCWATCH_BENCHTIME)"
+      continue
+    elif [ "$round" -eq 1 ]; then
       # One share more than there are packages, for a second try.
       seconds=$((left / (left_in_round + 1)))
-      [ "$seconds" -ge 10 ] || seconds=10
+      [ "$seconds" -ge 2 ] || seconds=2
     else
       if [ "$left" -lt "${cost[$i]}" ]; then
         rounds_done=$((round - 1 < rounds_done ? round - 1 : rounds_done))
@@ -755,7 +778,7 @@ for row in ${leaks[@]+"${leaks[@]}"}; do
 done
 
 profile_seconds=$((leak_stop - SECONDS))
-[ "$profile_seconds" -ge 120 ] || profile_seconds=120
+[ "$profile_seconds" -ge 60 ] || profile_seconds=60
 
 # This stage has its own budget, ALLOCWATCH_STATIC_BUDGET.
 findings_file="$work/findings.json"

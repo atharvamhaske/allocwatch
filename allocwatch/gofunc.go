@@ -37,7 +37,7 @@ func addFollowUp(root string, doc *Document, meta ReportMeta) {
 			continue
 		}
 		profiled++
-		p := profileBench(root, meta.BaseRoot, meta.ProfileDir, profileSlug(*b, used), *b)
+		p := profileBench(root, meta.BaseRoot, meta.ProfileDir, profileSlug(*b, used), *b, stop)
 		b.Sites = p.sites
 		if p.head == "" {
 			continue

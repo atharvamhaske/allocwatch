@@ -60,7 +60,7 @@ The defaults need no edits. These are the variables in `.chainguard/ci/allocwatc
 | `ALLOCWATCH_ALLOCS_PCT`, `ALLOCWATCH_ALLOCS_MIN` | `10`, `1` | `allocs/op` gate. A rise fails when it is over the percentage and at least the minimum. |
 | `ALLOCWATCH_BYTES_PCT`, `ALLOCWATCH_BYTES_MIN` | `10`, `64` | `B/op` gate, with the same rule. |
 | `ALLOCWATCH_GOROUTINE_SLACK` | `0` | Extra leftover goroutines to allow. |
-| `ALLOCWATCH_BUDGET` | `18m` | Time for benchmarks and leak checks. When it runs out, the check reports what it has and names what is missing. Together with `ALLOCWATCH_STATIC_BUDGET`, keep it below the check's `timeout`. |
+| `ALLOCWATCH_BUDGET` | `18m` | Time for benchmarks and leak checks. Builds get up to a third of it. When it runs out, the check reports what it has and names what is missing. Together with `ALLOCWATCH_STATIC_BUDGET`, keep it below the check's `timeout`. |
 | `ALLOCWATCH_VET` | `1` | Run `go vet`. Set `0` to skip. |
 | `ALLOCWATCH_STATICCHECK` | `1` | Run staticcheck 2026.2.2 (`v0.8.2`). Set `0` to skip. |
 | `ALLOCWATCH_GOVULNCHECK` | `1` | Run govulncheck `v1.11.0` and keep reachable vulnerabilities only. One that base already reaches does not fail, even from a new function. Set `0` to skip. |
@@ -306,7 +306,7 @@ and call `language.Parse` from `Encode`. govulncheck reports `GO-2021-0113`. Res
 - Packages are matched by directory. A moved package looks like a removal and an addition.
 - With the default 10%, one extra allocation on a benchmark that already makes ten or more does not fail. Lower `ALLOCWATCH_ALLOCS_PCT` if that matters to you.
 - A benchmark whose allocations change from run to run is marked `noisy` when the samples do not agree, and it does not fail. A small regression can hide there.
-- If benchmarks work on base and break on head, the check exits 2 and names the package. It writes no report unless there is something else to fail on, such as a compile error that `go vet` reports.
+- If benchmarks work on base and break on head, the check exits 2 and names the package and the benchmark. A benchmark that fails gets a second try first. It writes no report unless there is something else to fail on, such as a compile error that `go vet` reports.
 - A package whose tests fail gets no leak check. The log says so.
 - History mixes runs from pull requests and from `main`, because the report has no branch.
 - cgo packages use the C compiler from `build-base` in the check file. Without it they are skipped and named in the log.

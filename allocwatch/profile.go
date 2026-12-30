@@ -44,13 +44,13 @@ type benchProfile struct {
 
 // profileBench saves an allocation profile for one benchmark on head and base
 // and lists the functions behind the rise. It never changes the verdict.
-func profileBench(root, baseRoot, dir, slug string, b BenchJS) benchProfile {
+func profileBench(root, baseRoot, dir, slug string, b BenchJS, stop time.Time) benchProfile {
 	iter := profileIterations(b)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return benchProfile{note: "Could not create the profile directory."}
 	}
 	head := filepath.Join(dir, slug+".head.alloc.pprof")
-	if err := runMemProfile(root, b, iter, head); err != nil {
+	if err := runMemProfile(root, b, iter, head, stop); err != nil {
 		return benchProfile{note: "Could not profile head: " + oneLine(err.Error(), 300)}
 	}
 	out := benchProfile{head: head}
@@ -58,7 +58,7 @@ func profileBench(root, baseRoot, dir, slug string, b BenchJS) benchProfile {
 		return out
 	}
 	base := filepath.Join(dir, slug+".base.alloc.pprof")
-	if err := runMemProfile(baseRoot, b, iter, base); err != nil {
+	if err := runMemProfile(baseRoot, b, iter, base, stop); err != nil {
 		out.note = "Could not profile base: " + oneLine(err.Error(), 300)
 		return out
 	}
@@ -102,7 +102,7 @@ func profileArgs(name string, iter int, out string) []string {
 	}
 }
 
-func runMemProfile(root string, b BenchJS, iter int, out string) error {
+func runMemProfile(root string, b BenchJS, iter int, out string, stop time.Time) error {
 	pkgDir := joinRoot(root, b.Dir)
 	bin, err := os.CreateTemp("", "allocwatch-bench-*")
 	if err != nil {
@@ -111,12 +111,13 @@ func runMemProfile(root string, b BenchJS, iter int, out string) error {
 	bin.Close()
 	defer os.Remove(bin.Name())
 
-	ctx, cancel := context.WithTimeout(context.Background(), profileTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), min(profileTimeout, time.Until(stop)))
 	defer cancel()
 	args := profileArgs(b.Name, iter, out)
 	// -memprofile makes go test keep the test binary in the package directory.
 	args = append(args[:1:1], append([]string{"-vet=off", "-o", bin.Name()}, args[1:]...)...)
 	cmd := exec.CommandContext(ctx, "go", args...)
+	stopWholeGroup(cmd)
 	cmd.Dir = pkgDir
 	cmd.Env = append(os.Environ(), "GOWORK="+goWorkFor(root, pkgDir))
 	if text, err := cmd.CombinedOutput(); err != nil {

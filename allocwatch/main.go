@@ -359,7 +359,7 @@ func cmdReport(args []string) (int, error) {
 	repoURL := fs.String("repo-url", "", "repository URL for file links")
 	workspace := fs.String("workspace", "", "go.work or empty")
 	profileDir := fs.String("profiles", "", "directory for optional allocation profiles")
-	profileSeconds := fs.Int("profile-seconds", 600, "stop starting new profiles after this long")
+	profileSeconds := fs.Int("profile-seconds", 600, "time for all profiles together")
 	baseRoot := fs.String("base-root", "", "base checkout used only for optional profiles")
 	skipped := fs.Bool("skipped", false, "write a skipped report and exit 0")
 	skipReason := fs.String("skip-reason", "", "why the check skipped")

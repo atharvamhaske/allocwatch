@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func ptr(v float64) *float64 { return &v }
@@ -59,7 +60,7 @@ func TestProfileBenchNamesTheNewAllocations(t *testing.T) {
 	})
 	out := t.TempDir()
 	row := BenchJS{Name: "BenchmarkJoin/small", Dir: "svc/internal/codec", Ns: MetricJS{Base: ptr(50), Head: ptr(200)}}
-	p := profileBench(head, base, out, "join", row)
+	p := profileBench(head, base, out, "join", row, time.Now().Add(time.Minute))
 	if p.note != "" || p.base == "" || p.head == "" {
 		t.Fatalf("profile %+v", p)
 	}
@@ -94,7 +95,7 @@ func TestProfileBenchReportsBuildFailure(t *testing.T) {
 		"go.mod":    "module example.com/app\n\ngo 1.21\n",
 		"a_test.go": "package app\n\nfunc broken( {\n",
 	})
-	p := profileBench(root, "", t.TempDir(), "x", BenchJS{Name: "BenchmarkX", Dir: "."})
+	p := profileBench(root, "", t.TempDir(), "x", BenchJS{Name: "BenchmarkX", Dir: "."}, time.Now().Add(time.Minute))
 	if p.head != "" || !strings.HasPrefix(p.note, "Could not profile head") {
 		t.Fatalf("profile %+v", p)
 	}

@@ -3,12 +3,14 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // checkRun is one finished run of run.sh on a temporary repository.
@@ -276,6 +278,31 @@ func TestRunWithBenchmarkThatPrints(t *testing.T) {
 		"work_test.go": testOf("func BenchmarkDo(b *testing.B) {\n\tfmt.Println(\"starting\")\n\tfor i := 0; i < b.N; i++ {\n\t\tDo()\n\t}\n}", "fmt"),
 	}
 	runCheck(t, base, map[string]string{"work.go": heavy}).want(t, 1, []string{"example.com/app BenchmarkDo"})
+}
+
+// A build that never ends says nothing about the code, and many slow packages must
+// not take more than the budget.
+func TestRunStaysInTheBudget(t *testing.T) {
+	realGo, err := exec.LookPath("go")
+	if err != nil {
+		t.Skip("go is not installed")
+	}
+	bin := t.TempDir()
+	writeFile(t, filepath.Join(bin, "go"), "#!/bin/sh\ncase \"$1 $2 $PWD\" in 'test -c '*/a0slow) sleep 600;; esac\nexec '"+realGo+"' \"$@\"\n")
+	if err := os.Chmod(filepath.Join(bin, "go"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	base := map[string]string{"go.mod": goMod, "a/work.go": lean, "a/work_test.go": benchDo, "a0slow/work.go": lean, "a0slow/work_test.go": benchDo}
+	for i := 0; i < 20; i++ {
+		base[fmt.Sprintf("p%02d/work_test.go", i)] = testOf("func BenchmarkB(b *testing.B) { time.Sleep(time.Hour) }", "time")
+	}
+	start := time.Now()
+	got := runCheck(t, base, map[string]string{"a/work.go": heavy}, "ALLOCWATCH_BUDGET=60s", "PATH="+bin+":"+os.Getenv("PATH"))
+	got.want(t, 1, []string{"example.com/app/a BenchmarkDo"},
+		"example.com/app/a0slow: did not build in ", "example.com/app/p19: no time left to ")
+	if took := time.Since(start); took > 3*time.Minute {
+		t.Errorf("a budget of 60s took %s", took)
+	}
 }
 
 func TestRunWithSlowGoroutineExit(t *testing.T) {

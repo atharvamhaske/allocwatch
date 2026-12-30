@@ -112,7 +112,7 @@ type ReportMeta struct {
 	RepoURL    string
 	Workspace  string
 	ProfileDir string
-	// ProfileTime is how long AllocWatch may keep starting new profiles.
+	// ProfileTime is how long all profiles together may take.
 	ProfileTime time.Duration
 	BaseRoot    string
 	Skipped     bool
