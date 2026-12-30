@@ -18,7 +18,7 @@ Schema 2 adds `findings`. The server still accepts schema 1 reports, which have 
 | `leaks` | array | Goroutine results per package. |
 | `findings` | array | Static analysis results from head, each marked `new` or `existing`. |
 | `skipped` | array | Packages or the whole run that could not be checked, and why. |
-| `hints` | array | Short fix notes. |
+| `hints` | array | Fix notes for what failed. On a pass, what was compared and what was not. |
 | `gofunc` | object | Optional follow-up. `available` is true only when `gofunc` was on `PATH`. |
 
 ## Benchmark row
@@ -52,19 +52,21 @@ Each finding has:
 | `url` | string | An `https` page for the rule, or empty. |
 | `status` | string | `new` if base was fully analyzed and does not have the finding, otherwise `existing`. |
 
-The stable key is the analyzer, the rule, the file, and the message with line numbers and addresses removed. A finding that only moved keeps `existing` and does not fail the check. Only `new` findings fail.
+The stable key is the analyzer, the rule, the file, and the message with line numbers and addresses removed. A finding that only moved keeps `existing` and does not fail the check, and a finding in a renamed file is matched under its old name. Only `new` findings fail.
+
+Every `new` finding is in the report. `existing` ones are left out once the report holds 2,000, and `skipped` says how many.
 
 Three analyzers are matched differently:
 
 - `race`: by the file and function of the two accesses. The race detector does not report the same pair on every run, so a race is `existing` when base has a race at either place. A second race inside a function that already races on base is therefore not reported as new.
-- `govulncheck`: by the module and the vulnerability ID. When base already reaches a vulnerability, another function that reaches it stays `existing`. One that base does not reach is `new`.
+- `govulncheck`: by the module and the vulnerability ID. When base already reaches a vulnerability, another function that reaches it stays `existing`. One that base does not reach is `new`. Each vulnerability has one row per module, and its message names the function that is vulnerable.
 - `tidy`: one finding per module. A module that base left untidy stays `existing` even when the pull request changes its requirements.
 
 ## Skipped row
 
-`package` is the import path, or empty when the row is about the whole run. `reason` says what was not measured, such as a package that does not build on base or a benchmark that ran out of time.
+`package` is the import path, or empty when the row is about the whole run. `reason` says what was not measured, such as a package that does not build on base a benchmark that failed, or a package that the time budget did not reach.
 
-A missing or broken analyzer is listed in `skipped` with a reason that starts with `Skipped:`. That never fails the check. If an analyzer did not finish on base, head findings that base might also have are left out of `findings`, and the reason says how many: `Skipped: vet: 2 findings not compared, because base did not finish: some packages did not compile`.
+A missing or broken analyzer is listed in `skipped` with a reason that starts with `Skipped:`. That never fails the check. If an analyzer did not finish on base, head findings that base might also have are left out of `findings`, and the reason names the module and says how many: `Skipped: vet: example.com/app: 2 findings not compared, because base did not finish: some packages did not compile`.
 
 ## gofunc
 

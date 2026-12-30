@@ -10,7 +10,7 @@ AllocWatch on seven open-source Go repositories, measured on 2026-12-29. Every n
 |---|---|---|---|---|---|
 | [gorilla/mux](https://github.com/gorilla/mux/commit/1a848bfc43a58b58a30ae4692892703ebc1f2e81) | `1a848bf` | 22 | **fail** | 1m 28s | 10 benchmarks regressed, see below |
 | [go-chi/chi](https://github.com/go-chi/chi/commit/7a71d40988a63728d8a700c0667325ed29fd3933) | `7a71d40` | 21 | pass | 2m 28s | |
-| [uber-go/zap](https://github.com/uber-go/zap/commit/4892335e05f14bce8a98a69a577fcf3844a42623) | `4892335` | 130 | pass | 7m 20s | All five analyzers were skipped |
+| [uber-go/zap](https://github.com/uber-go/zap/commit/4892335e05f14bce8a98a69a577fcf3844a42623) | `4892335` | 130 | pass | 7m 20s | The analyzers were skipped in this run. They run now, see below |
 | [rs/zerolog](https://github.com/rs/zerolog/commit/dd2dc84a02da50a7832b3a628655ac9df9c1b847) | `dd2dc84` | 142 | pass | 8m 00s | |
 | [fxamacker/cbor](https://github.com/fxamacker/cbor/commit/25130148a4f54d78b07d9f2761ba1dea8305f98f) | `2513014` | 215 | pass | 9m 06s | |
 | [valyala/fastjson](https://github.com/valyala/fastjson/commit/d652a1b1909d3520389b2c287ca3cf3aa3791451) | `d652a1b` | 176 | pass | 9m 51s | |
@@ -60,14 +60,15 @@ Small repositories made for this, one per case.
 | A module with no benchmarks | The leak check and the analyzers still run |
 | Head does not compile | Fails and names the compile error |
 | Only base does not compile | That package is named and skipped. A regression in another one is still found |
-| A benchmark fails on both sides | The other benchmarks are compared |
+| A benchmark fails on both sides | It is named, and the other benchmarks are compared |
+| A benchmark fails on head only | It gets a second try. If that fails too, the check exits 2 |
 | A test fails, or is flaky | No leak check for that package. The rest still counts |
 | cgo with gcc | Works |
 | cgo without gcc | The package is skipped, and the message says to add `build-base` |
 | Several modules | Each one is checked. The regression is reported at the right file |
 | `go.work`, also with modules it does not list | Works, with and without a `vendor` folder |
-| `vendor` folder that does not match `go.mod` | Exits 2, because Go itself refuses to build it |
-| `go.mod` asks for a newer Go | That module is named. Exits 2 if there is nothing else to measure |
+| `vendor` folder that does not match `go.mod` | Named and skipped when base has the same problem. Exits 2 when only head has it |
+| `go.mod` asks for a newer Go | Named and skipped when base asks for it too. Exits 2 when only head does |
 | A benchmark that never ends | Stopped and named. The benchmarks after it still run |
 | A benchmark that takes 2 seconds per op | A planted 64-byte allocation was missed. With one iteration per run, the runtime's own allocations are about as large |
 
@@ -98,6 +99,6 @@ Each fix has a regression test.
 
 ## Known limits
 
-- A repository the size of klauspost/compress does not fit in the default budget. Raise `ALLOCWATCH_BUDGET` and the check timeout, or lower `ALLOCWATCH_BENCHTIME`. The report always lists what was not measured.
-- On zap, the analyzers were skipped for the whole repository. They stop at a nested module that has no packages.
+- A repository the size of klauspost/compress does not fit in the default budget. Raise `ALLOCWATCH_BUDGET` and the check timeout, or lower `ALLOCWATCH_BENCHTIME`. The log and the report name each package that was not measured.
+- zap has a nested module without packages, and that used to skip the analyzers for the whole repository. A module like that now counts as clean. In a rerun of the same commit all five analyzers finished and found nothing new. The rerun took 13m 58s on a slower machine, where mux took 4m 00s, and there was time for only 3 of the 5 rounds in some packages.
 - mux and chi finish in under 3 minutes. The other five take between 7 and 19.

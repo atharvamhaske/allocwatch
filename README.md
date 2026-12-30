@@ -38,7 +38,7 @@ cp -r allocwatch /path/to/your-repo/
 
 The check has the same name both ways. The runner lives outside `.chainguard/` because Checks refuses files it does not know in there.
 
-Then check the config, and try it on your last commit:
+Then check the config, and try it on your last commit. The script needs bash 4 or newer, and macOS ships 3.2, so run `brew install bash` there first.
 
 ```bash
 chainctl checks validate .
@@ -71,6 +71,8 @@ The defaults need no edits. These are the variables in `.chainguard/ci/allocwatc
 | `ALLOCWATCH_REPO_URL` | unset | An `https` repository URL, so the report can link to lines. |
 
 If an analyzer is missing or cannot run, the log prints a `Skipped:` line and the check does not fail for that reason. The same goes for base: if an analyzer runs out of time there, or base does not compile, its findings on head are counted as not compared and do not fail. Raise `ALLOCWATCH_STATIC_BUDGET` if you see that often.
+
+AllocWatch uses your own `GOPROXY` and `GOFLAGS` if you set them under `vars`. For benchmarks behind a build tag, set `GOFLAGS: -tags=integration`. The tags apply to every stage.
 
 The check may reach `proxy.golang.org`, `sum.golang.org`, and `vuln.go.dev`. The first two fetch modules and the pinned analyzers. `vuln.go.dev` is the Go vulnerability database that govulncheck reads. A module with a `vendor/` directory builds from it. A fully vendored repo still needs `vuln.go.dev` unless govulncheck is turned off.
 
@@ -107,7 +109,7 @@ No allocation or goroutine regression.
 
 Each run writes `report.json` and `report.html`. The HTML file has no scripts and opens without a network. [allocwatch/SCHEMA.md](allocwatch/SCHEMA.md) describes the JSON.
 
-Chainguard Checks does not keep files from a run, so on a pull request the log has everything you need to follow up. To keep the reports themselves, run the server below.
+The check file declares no `outputs`, so nothing but the log is left of a run on Checks. The log has everything you need to follow up. To keep the reports themselves, run the server below.
 
 The web app in `web/` opens a `report.json` you drop on it, from schema 1 or 2. It reads the file in the browser and needs no server.
 
@@ -310,8 +312,8 @@ and call `language.Parse` from `Encode`. govulncheck reports `GO-2021-0113`. Res
 - A package whose tests fail gets no leak check. The log says so.
 - History mixes runs from pull requests and from `main`, because the report has no branch.
 - cgo packages use the C compiler from `build-base` in the check file. Without it they are skipped and named in the log.
-- Private modules are outside the network allowlist.
-- `GOTOOLCHAIN=local` is set, so a `go.mod` that needs a newer Go than the VM has will fail.
+- Private modules are outside the network allowlist. Add your proxy's host to `network.egress` and set `GOPROXY` in the check file.
+- `GOTOOLCHAIN=local` is set, so a module that needs a newer Go than the VM has is not measured. The log names it. The check fails only if base still builds with that Go.
 
 ## Tests
 

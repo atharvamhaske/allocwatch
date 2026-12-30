@@ -294,7 +294,7 @@ function History() {
       </p>
       <Command className="mt-7" title="Start the server" text="docker compose up --build" />
       <p className={cn(body, "mt-5 text-[14px]")}>
-        The check uploads only when you set ALLOCWATCH_SERVER_URL and a token.{" "}
+        The check uploads only when you set ALLOCWATCH_SERVER_URL and give it a token. On Checks, that is a stored secret.{" "}
         <a className={cn(link, "underline")} href="history.html">
           Open the history page
         </a>
