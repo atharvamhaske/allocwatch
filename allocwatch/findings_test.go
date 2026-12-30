@@ -134,30 +134,6 @@ Previous write at 0x00c000109020 by main goroutine:
 	}
 }
 
-func TestVulnerabilityIsMatchedByModuleAndID(t *testing.T) {
-	calls := func(module, id string, callers ...string) []Finding {
-		var raw strings.Builder
-		for _, fn := range callers {
-			raw.WriteString(`{"finding":{"osv":"` + id + `","trace":[{"function":"Parse"},{"package":"example.com/demo","function":"` + fn + `","position":{"filename":"/tmp/repo/` + module + `/` + fn + `.go","line":9}}]}}`)
-		}
-		rows, err := parseGovulncheckJSON("/tmp/repo", module, []byte(raw.String()))
-		if err != nil || len(rows) != len(callers) {
-			t.Fatalf("rows %+v err %v", rows, err)
-		}
-		return rows
-	}
-	base := calls("demo", "GO-2021-0113", "Name")
-	if got := DiffFindings(base, calls("demo", "GO-2021-0113", "Name", "Other", "Third")); len(newFindings(got)) != 0 {
-		t.Fatalf("base already reaches it, so more callers must not fail: %+v", got)
-	}
-	if got := DiffFindings(base, calls("demo", "GO-2026-7052", "Name")); len(newFindings(got)) != 1 {
-		t.Fatalf("a different vulnerability is new: %+v", got)
-	}
-	if got := DiffFindings(base, calls("api", "GO-2021-0113", "Name")); len(newFindings(got)) != 1 {
-		t.Fatalf("another module reaching it is new: %+v", got)
-	}
-}
-
 func TestTidyFindingIsOnePerModule(t *testing.T) {
 	base := parseTidyDiff("demo", "go.mod changed\nmodule demo\n")
 	head := parseTidyDiff("demo", "go.mod changed\nmodule demo\nrequire example.com/more v1.0.0\n")
@@ -221,6 +197,23 @@ func TestRelToRootRejectsEscape(t *testing.T) {
 	}
 	if got := relToRoot("/tmp/repo", "/tmp/repo/pkg/a.go"); got != "pkg/a.go" {
 		t.Fatalf("got %q", got)
+	}
+}
+
+func TestGovulncheckHasOneRowForEachVulnerability(t *testing.T) {
+	finding := func(id, receiver, fn string) string {
+		return `{"finding":{"osv":"` + id + `","trace":[{"package":"golang.org/x/net/html","receiver":"` + receiver + `","function":"` + fn + `"},{"package":"example.com/demo","function":"Name","position":{"filename":"/tmp/repo/name.go","line":9}}]}}`
+	}
+	rows, err := parseGovulncheckJSON("/tmp/repo", ".", []byte(
+		`{"osv":{"id":"GO-1","summary":"loops forever"}}`+finding("GO-1", "*Tokenizer", "Next")+finding("GO-1", "", "Parse")+finding("GO-1", "", "Parse")+finding("GO-2", "", "Render")))
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("rows %+v, %v", rows, err)
+	}
+	if want := "GO-1: loops forever (reaches golang.org/x/net/html.Tokenizer.Next and 1 more)"; rows[0].Message != want || rows[0].File != "name.go" {
+		t.Errorf("got %+v, want %q", rows[0], want)
+	}
+	if want := "GO-2: known vulnerability (reaches golang.org/x/net/html.Render)"; rows[1].Message != want {
+		t.Errorf("got %q, want %q", rows[1].Message, want)
 	}
 }
 

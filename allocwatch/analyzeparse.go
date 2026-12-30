@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -116,23 +117,38 @@ type vulnMessage struct {
 		Details string `json:"details"`
 	} `json:"osv"`
 	Finding *struct {
-		OSV          string `json:"osv"`
-		FixedVersion string `json:"fixed_version"`
-		Trace        []struct {
-			Module   string `json:"module"`
-			Version  string `json:"version"`
-			Package  string `json:"package"`
-			Function string `json:"function"`
-			Position *struct {
-				Filename string `json:"filename"`
-				Line     int    `json:"line"`
-			} `json:"position"`
-		} `json:"trace"`
+		OSV          string      `json:"osv"`
+		FixedVersion string      `json:"fixed_version"`
+		Trace        []vulnFrame `json:"trace"`
 	} `json:"finding"`
 }
 
+type vulnFrame struct {
+	Package  string `json:"package"`
+	Function string `json:"function"`
+	Receiver string `json:"receiver"`
+	Position *struct {
+		Filename string `json:"filename"`
+		Line     int    `json:"line"`
+	} `json:"position"`
+}
+
+func (f vulnFrame) name() string {
+	name := f.Function
+	if f.Receiver != "" {
+		name = strings.TrimPrefix(f.Receiver, "*") + "." + name
+	}
+	if f.Package != "" {
+		name = f.Package + "." + name
+	}
+	return name
+}
+
+// parseGovulncheckJSON returns one finding for each vulnerability. govulncheck
+// prints one for each vulnerable function that the module reaches.
 func parseGovulncheckJSON(root, module string, raw []byte) ([]Finding, error) {
 	summaries := map[string]string{}
+	reached := map[string][]string{}
 	var findings []Finding
 	var cut error
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -147,46 +163,40 @@ func parseGovulncheckJSON(root, module string, raw []byte) ([]Finding, error) {
 		if msg.OSV != nil && msg.OSV.ID != "" {
 			summaries[msg.OSV.ID] = firstNonEmpty(msg.OSV.Summary, msg.OSV.Details)
 		}
-		if msg.Finding == nil || msg.Finding.OSV == "" {
-			continue
-		}
 		// Source mode reports a finding for a module even when no symbol is
 		// reached. Keep only traces that name a function: those are reachable.
-		if !reachableVuln(msg.Finding.Trace) {
+		if msg.Finding == nil || msg.Finding.OSV == "" || !reachableVuln(msg.Finding.Trace) {
 			continue
 		}
-		file, line, symbol := vulnSite(root, module, msg.Finding.Trace)
-		rule := msg.Finding.OSV
-		text := summaries[rule]
-		if text == "" {
-			text = rule
+		id := msg.Finding.OSV
+		if _, ok := reached[id]; !ok {
+			file, line := vulnSite(root, module, msg.Finding.Trace)
+			findings = append(findings, Finding{
+				File:     file,
+				Line:     line,
+				Analyzer: "govulncheck",
+				Rule:     id,
+				URL:      "https://pkg.go.dev/vuln/" + id,
+				Match:    []string{id},
+			})
 		}
-		if symbol != "" {
-			text = rule + ": " + text + " (" + symbol + ")"
+		// The first frame is the vulnerable function, and the last one is ours.
+		if name := msg.Finding.Trace[0].name(); !slices.Contains(reached[id], name) {
+			reached[id] = append(reached[id], name)
 		}
-		findings = append(findings, Finding{
-			File:     file,
-			Line:     line,
-			Analyzer: "govulncheck",
-			Rule:     rule,
-			Message:  text,
-			URL:      "https://pkg.go.dev/vuln/" + rule,
-			Match:    []string{"govulncheck " + module + " " + rule},
-		})
+	}
+	for i, f := range findings {
+		names := reached[f.Rule]
+		text := f.Rule + ": " + firstNonEmpty(summaries[f.Rule], "known vulnerability") + " (reaches " + names[0]
+		if more := len(names) - 1; more > 0 {
+			text += fmt.Sprintf(" and %d more", more)
+		}
+		findings[i].Message = text + ")"
 	}
 	return findings, cut
 }
 
-func reachableVuln(trace []struct {
-	Module   string `json:"module"`
-	Version  string `json:"version"`
-	Package  string `json:"package"`
-	Function string `json:"function"`
-	Position *struct {
-		Filename string `json:"filename"`
-		Line     int    `json:"line"`
-	} `json:"position"`
-}) bool {
+func reachableVuln(trace []vulnFrame) bool {
 	for _, frame := range trace {
 		if frame.Function != "" {
 			return true
@@ -195,33 +205,16 @@ func reachableVuln(trace []struct {
 	return false
 }
 
-func vulnSite(root, module string, trace []struct {
-	Module   string `json:"module"`
-	Version  string `json:"version"`
-	Package  string `json:"package"`
-	Function string `json:"function"`
-	Position *struct {
-		Filename string `json:"filename"`
-		Line     int    `json:"line"`
-	} `json:"position"`
-}) (string, int, string) {
-	var symbol string
+// vulnSite is the place in the repository that reaches the vulnerable function.
+func vulnSite(root, module string, trace []vulnFrame) (string, int) {
 	for i := len(trace) - 1; i >= 0; i-- {
-		frame := trace[i]
-		if frame.Function != "" && symbol == "" {
-			symbol = frame.Function
-			if frame.Package != "" {
-				symbol = frame.Package + "." + frame.Function
-			}
-		}
-		if frame.Position != nil && frame.Position.Filename != "" {
-			file := moduleRel(root, module, frame.Position.Filename)
-			if file != "" {
-				return file, frame.Position.Line, symbol
+		if at := trace[i].Position; at != nil && at.Filename != "" {
+			if file := moduleRel(root, module, at.Filename); file != "" {
+				return file, at.Line
 			}
 		}
 	}
-	return "", 0, symbol
+	return "", 0
 }
 
 func parseTidyDiff(module, diff string) []Finding {
