@@ -15,6 +15,7 @@ import (
 
 // checkRun is one finished run of run.sh on a temporary repository.
 type checkRun struct {
+	took time.Duration
 	code int
 	log  string
 	doc  *Document // nil when the run wrote no report
@@ -63,8 +64,9 @@ func runCheck(t *testing.T, base, head map[string]string, env ...string) checkRu
 		"ALLOCWATCH_VET=0", "ALLOCWATCH_STATICCHECK=0", "ALLOCWATCH_GOVULNCHECK=0",
 		"ALLOCWATCH_TIDY=0", "ALLOCWATCH_RACE=0")
 	cmd.Env = append(cmd.Env, env...)
+	start := time.Now()
 	log, err := cmd.CombinedOutput()
-	got := checkRun{log: string(log)}
+	got := checkRun{log: string(log), took: time.Since(start)}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		got.code = exit.ExitCode()
@@ -296,12 +298,11 @@ func TestRunStaysInTheBudget(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		base[fmt.Sprintf("p%02d/work_test.go", i)] = testOf("func BenchmarkB(b *testing.B) { time.Sleep(time.Hour) }", "time")
 	}
-	start := time.Now()
 	got := runCheck(t, base, map[string]string{"a/work.go": heavy}, "ALLOCWATCH_BUDGET=60s", "PATH="+bin+":"+os.Getenv("PATH"))
 	got.want(t, 1, []string{"example.com/app/a BenchmarkDo"},
 		"example.com/app/a0slow: did not build in ", "example.com/app/p19: no time left to ")
-	if took := time.Since(start); took > 3*time.Minute {
-		t.Errorf("a budget of 60s took %s", took)
+	if got.took > 3*time.Minute {
+		t.Errorf("a budget of 60s took %s", got.took)
 	}
 }
 
