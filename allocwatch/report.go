@@ -87,14 +87,18 @@ func (in ReportInput) passLines(cmps []BenchCompare) []string {
 	if slices.ContainsFunc(in.HeadLeaks, func(r LeakResult) bool { return r.Status == "measured" }) {
 		lines[1] = "No new goroutine leak was found."
 	}
-	if n := len(in.AnalyzersRan); n > 0 {
-		names := strings.Join(in.AnalyzersRan, ", ")
-		if last := strings.LastIndex(names, ", "); last >= 0 {
-			names = names[:last] + " and" + names[last+1:]
-		}
-		lines[2] = "New findings from " + names + ": none."
+	if len(in.AnalyzersRan) > 0 {
+		lines[2] = "New findings from " + sentenceList(in.AnalyzersRan) + ": none."
 	}
 	return lines
+}
+
+func sentenceList(words []string) string {
+	text := strings.Join(words, ", ")
+	if last := strings.LastIndex(text, ", "); last >= 0 {
+		text = text[:last] + " and" + text[last+1:]
+	}
+	return text
 }
 
 // fixHints has advice only for the kinds of things that failed.
@@ -343,7 +347,7 @@ func WriteReport(w io.Writer, in ReportInput) (bool, error) {
 		if len(newStatic) > 0 {
 			fix = append(fix, "the new static analysis findings")
 		}
-		fmt.Fprintf(w, "Fix %s, then push again.\n", strings.Join(fix, " and "))
+		fmt.Fprintf(w, "Fix %s, then push again.\n", sentenceList(fix))
 	} else if broken {
 		fmt.Fprintln(w, "### AllocWatch: could not finish")
 		fmt.Fprintln(w)

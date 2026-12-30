@@ -178,6 +178,8 @@ func TestHintsMatchWhatFailed(t *testing.T) {
 	}{
 		"allocations": {ReportInput{BaseBench: low, HeadBench: high}, []string{"new allocations on that path", "Fix the extra allocations, then"}, []string{"goroutine leak, close", "one that was not present"}},
 		"leak":        {ReportInput{HeadLeaks: leaks}, []string{"goroutine leak, close", "Fix the leaked goroutines, then"}, []string{"new allocations", "one that was not present"}},
+		"all": {ReportInput{BaseBench: low, HeadBench: high, HeadLeaks: leaks, Findings: []Finding{{File: "a.go", Analyzer: "vet", Rule: "printf", Message: "m", Status: "new"}}},
+			[]string{"new allocations on that path", "Fix the extra allocations, the leaked goroutines and the new static analysis findings, then"}, nil},
 		"finding": {ReportInput{Findings: []Finding{{File: "a.go", Analyzer: "vet", Rule: "printf", Message: "m", Status: "new"}}},
 			[]string{"one that was not present", "Fix the new static analysis findings, then"}, []string{"new allocations", "goroutine leak, close"}},
 	} {
