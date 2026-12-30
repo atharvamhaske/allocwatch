@@ -116,3 +116,37 @@ func TestReportSaysWhatWasNotMeasured(t *testing.T) {
 		t.Error("a broken notes file must not be read as no notes")
 	}
 }
+
+func reportText(t *testing.T, in ReportInput) (string, Document) {
+	t.Helper()
+	in.Root, in.Thresholds = t.TempDir(), DefaultThresholds()
+	var buf bytes.Buffer
+	if _, err := WriteReport(&buf, in); err != nil {
+		t.Fatal(err)
+	}
+	doc, _, err := BuildDocument(in, ReportMeta{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return buf.String(), doc
+}
+
+func TestTableKeepsLongNames(t *testing.T) {
+	const name = "BenchmarkEncodeWithAVeryLongNameThatWasCutBefore/size-1048576"
+	pkg := "example.com/" + strings.Repeat("deep/", 12) + "demo"
+	same := []BenchRun{run(pkg, name, 3, 240), run("p", "BenchmarkA", 3, 240)}
+	leak := []LeakResult{{Package: pkg, Dir: ".", Status: "measured"}}
+	text, _ := reportText(t, ReportInput{BaseBench: same, HeadBench: same, HeadLeaks: leak})
+	if !strings.Contains(text, pkg+" "+name+" ") || !strings.Contains(text, "\n"+pkg+"  ") {
+		t.Errorf("a name was cut:\n%s", text)
+	}
+	var ends []int
+	for _, line := range strings.Split(text, "\n") {
+		if at := strings.Index(line, " compared"); at > 0 {
+			ends = append(ends, at)
+		}
+	}
+	if len(ends) != 2 || ends[0] != ends[1] {
+		t.Errorf("the columns do not line up %v:\n%s", ends, text)
+	}
+}

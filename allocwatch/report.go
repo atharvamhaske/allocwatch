@@ -152,8 +152,15 @@ func WriteReport(w io.Writer, in ReportInput) (bool, error) {
 	}
 
 	fmt.Fprintln(w, "Base vs head")
-	fmt.Fprintf(w, "%-40s %-28s %12s %12s %12s %12s %s\n",
-		"package", "benchmark", "allocs base", "allocs head", "B/op base", "B/op head", "status")
+	pkgWidth, nameWidth := len("package"), len("benchmark")
+	for _, c := range cmps {
+		pkgWidth, nameWidth = max(pkgWidth, len(c.Package)), max(nameWidth, len(c.Name))
+	}
+	row := func(cells ...any) {
+		format := fmt.Sprintf("%%-%ds %%-%ds %%12s %%12s %%12s %%12s %%s", pkgWidth, nameWidth)
+		fmt.Fprintln(w, plainLine(fmt.Sprintf(format, cells...)))
+	}
+	row("package", "benchmark", "allocs base", "allocs head", "B/op base", "B/op head", "status")
 	for _, c := range cmps {
 		status := c.Status
 		if c.Failed() {
@@ -161,9 +168,7 @@ func WriteReport(w io.Writer, in ReportInput) (bool, error) {
 		} else if c.Noisy() {
 			status = "noisy"
 		}
-		fmt.Fprintf(w, "%-40s %-28s %12s %12s %12s %12s %s\n",
-			trimField(c.Package, 40),
-			trimField(c.Name, 28),
+		row(c.Package, c.Name,
 			metricCell(c.Status, c.Allocs.Base, c.Status != "added"),
 			metricCell(c.Status, c.Allocs.Head, c.Status != "removed"),
 			metricCell(c.Status, c.Bytes.Base, c.Status != "added"),
@@ -177,7 +182,11 @@ func WriteReport(w io.Writer, in ReportInput) (bool, error) {
 
 	if len(in.HeadLeaks) > 0 || len(in.BaseLeaks) > 0 {
 		fmt.Fprintln(w, "Goroutine leftovers (after tests minus before)")
-		fmt.Fprintf(w, "%-40s %10s %10s %s\n", "package", "base", "head", "status")
+		width := len("package")
+		for _, r := range slices.Concat(in.BaseLeaks, in.HeadLeaks) {
+			width = max(width, len(r.Package))
+		}
+		fmt.Fprintf(w, "%-*s %10s %10s %s\n", width, "package", "base", "head", "status")
 		seen := map[string]bool{}
 		printLeakRow := func(pkg string) {
 			if seen[pkg] {
@@ -196,8 +205,7 @@ func WriteReport(w io.Writer, in ReportInput) (bool, error) {
 			} else if h.Status == "missing" {
 				status = "not measured"
 			}
-			fmt.Fprintf(w, "%-40s %10s %10s %s\n",
-				trimField(pkg, 40), leakCell(b), leakCell(h), status)
+			fmt.Fprintf(w, "%-*s %10s %10s %s\n", width, pkg, leakCell(b), leakCell(h), status)
 		}
 		for _, r := range in.BaseLeaks {
 			printLeakRow(r.Package)
@@ -376,16 +384,6 @@ func noisyNotes(cmps []BenchCompare) []string {
 		}
 	}
 	return notes
-}
-
-func trimField(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	if n <= 3 {
-		return s[:n]
-	}
-	return s[:n-3] + "..."
 }
 
 // loadNotes reads the packages the runner could not measure, one per line:
