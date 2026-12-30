@@ -98,7 +98,7 @@ Goroutine 9 (running) created at:
 
 func TestRaceIsMatchedByEitherSite(t *testing.T) {
 	base := parseRaceOutput("/tmp/repo", ".", "example.com/demo", []byte(raceReadPut))
-	if len(base) != 1 || strings.Join(base[0].Match, "|") != "store.go example.com/demo.(*Store).Len|store.go example.com/demo.(*Store).Put" {
+	if len(base) != 1 || strings.Join(base[0].Match, "|") != "store.go\x00(*Store).Len|store.go\x00(*Store).Put" {
 		t.Fatalf("sites %+v", base)
 	}
 
@@ -131,6 +131,39 @@ Previous write at 0x00c000109020 by main goroutine:
 `))
 	if len(rows) != 1 || rows[0].File != "demo/store.go" || rows[0].Line != 8 || len(rows[0].Match) != 1 {
 		t.Fatalf("race %+v", rows)
+	}
+}
+
+func TestVulnerabilityIsMatchedByID(t *testing.T) {
+	calls := func(module, id string, callers ...string) []Finding {
+		var raw strings.Builder
+		for _, fn := range callers {
+			raw.WriteString(`{"finding":{"osv":"` + id + `","trace":[{"function":"Parse"},{"package":"example.com/demo","function":"` + fn + `","position":{"filename":"/tmp/repo/` + module + `/` + fn + `.go","line":9}}]}}`)
+		}
+		rows, err := parseGovulncheckJSON("/tmp/repo", module, []byte(raw.String()))
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("rows %+v err %v", rows, err)
+		}
+		return rows
+	}
+	base := calls("demo", "GO-2021-0113", "Name")
+	if got := DiffFindings(base, calls("demo", "GO-2021-0113", "Name", "Other", "Third")); len(newFindings(got)) != 0 {
+		t.Fatalf("base already reaches it, so more callers must not fail: %+v", got)
+	}
+	if got := DiffFindings(base, calls("demo", "GO-2026-7052", "Name")); len(newFindings(got)) != 1 {
+		t.Fatalf("a different vulnerability is new: %+v", got)
+	}
+	// Another module that reaches it is new, because each one is compared alone.
+	a := analyzer{name: "govulncheck", run: func(root string, m Module) ([]Finding, error) {
+		if root == "base" && m.Dir == "api" {
+			return nil, nil
+		}
+		return calls(m.Dir, "GO-2021-0113", "Name"), nil
+	}}
+	mods := []Module{{Dir: "api"}, {Dir: "demo"}}
+	got := newFindings(compareSides([]analyzer{a}, "head", mods, "base", mods, nil).Findings)
+	if len(got) != 1 || got[0].File != "api/Name.go" {
+		t.Fatalf("want one new finding in api: %+v", got)
 	}
 }
 
@@ -214,6 +247,28 @@ func TestGovulncheckHasOneRowForEachVulnerability(t *testing.T) {
 	}
 	if want := "GO-2: known vulnerability (reaches golang.org/x/net/html.Render)"; rows[1].Message != want {
 		t.Errorf("got %q, want %q", rows[1].Message, want)
+	}
+}
+
+func TestCapDropsOnlyOldFindings(t *testing.T) {
+	head := []Finding{}
+	for i := 0; i < maxFindings+10; i++ {
+		head = append(head, Finding{File: "old.go", Analyzer: "fake", Rule: "R", Message: "old"})
+	}
+	base := head
+	for i := 0; i < 5; i++ {
+		head = append(head, Finding{File: "new.go", Analyzer: "fake", Rule: "R", Message: "new"})
+	}
+	res, _ := fakeCompare(0, fakeResult{rows: head}, fakeResult{rows: base})
+	if len(res.Findings) != maxFindings || len(newFindings(res.Findings)) != 5 {
+		t.Errorf("%d findings with %d new, want %d with 5 new", len(res.Findings), len(newFindings(res.Findings)), maxFindings)
+	}
+	if want := "Skipped: old findings: the report holds 2000 findings, so 15 more that base also has are left out"; notesOf(res) != want {
+		t.Errorf("notes %q, want %q", res.Skipped, want)
+	}
+	res, _ = fakeCompare(0, fakeResult{rows: head}, fakeResult{})
+	if len(newFindings(res.Findings)) != len(head) {
+		t.Errorf("%d of %d new findings are left", len(newFindings(res.Findings)), len(head))
 	}
 }
 

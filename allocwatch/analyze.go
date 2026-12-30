@@ -29,6 +29,7 @@ const (
 type AnalyzeConfig struct {
 	Root        string
 	BaseRoot    string
+	BaseRev     string // finds renames and added lines with git when set
 	Work        string
 	Vet         bool
 	Staticcheck bool
@@ -106,6 +107,13 @@ func RunAnalysis(cfg AnalyzeConfig) (AnalyzeResult, error) {
 		}
 	}
 
+	var change *Change
+	if cfg.BaseRev != "" {
+		if change, err = LoadChange(cfg.Root, cfg.BaseRev); err != nil {
+			return AnalyzeResult{}, err
+		}
+	}
+
 	tools := toolset{dir: filepath.Join(cfg.Work, "tools")}
 	if err := os.MkdirAll(tools.dir, 0o755); err != nil {
 		return AnalyzeResult{}, err
@@ -151,46 +159,69 @@ func RunAnalysis(cfg AnalyzeConfig) (AnalyzeResult, error) {
 	for i, a := range list {
 		run := a.run
 		list[i].run = func(root string, m Module) ([]Finding, error) {
+			if len(m.Dirs) == 0 && a.name != "tidy" {
+				return nil, nil // a module without packages is clean
+			}
 			if time.Now().After(deadline) {
 				return nil, errBudget
 			}
 			return run(root, m)
 		}
 	}
-	return compareSides(list, cfg.Root, mods, cfg.BaseRoot, baseMods), nil
+	out := compareSides(list, cfg.Root, mods, cfg.BaseRoot, baseMods, change)
+	var off []string
+	for _, a := range []struct {
+		name string
+		on   bool
+	}{{"vet", cfg.Vet}, {"staticcheck", cfg.Staticcheck}, {"govulncheck", cfg.Govuln}, {"tidy", cfg.Tidy}, {"race", cfg.Race}} {
+		if !a.on {
+			off = append(off, a.name)
+		}
+	}
+	if len(off) > 0 && len(mods) > 0 {
+		out.Skipped = append(out.Skipped, skipNote(strings.Join(off, ", "), "turned off for this check"))
+	}
+	return out, nil
 }
 
 // compareSides runs each analyzer on head, and on base only when head has
 // something to compare. A finding is new only when base was fully analyzed and
 // does not have it. When base did not finish, nobody can tell, so the finding
 // is left out and counted in a skip note.
-func compareSides(list []analyzer, root string, mods []Module, baseRoot string, baseMods []Module) AnalyzeResult {
-	onBase := map[string]Module{}
-	for _, m := range baseMods {
-		onBase[m.Dir] = m
-	}
+func compareSides(list []analyzer, root string, mods []Module, baseRoot string, baseMods []Module, change *Change) AnalyzeResult {
+	onBase := func(file string) bool { return fileExists(filepath.Join(baseRoot, filepath.FromSlash(file))) }
 	out := AnalyzeResult{Findings: []Finding{}, Skipped: []string{}}
 	for _, a := range list {
-		var baseErr error
-		unknown := 0
+		var skipped skips
 		for _, m := range mods {
 			head, err := a.run(root, m)
 			if err != nil {
-				out.Skipped = append(out.Skipped, skipNote(a.name, err.Error()))
+				skipped.add(m, err.Error())
 			}
-			bm, ok := onBase[m.Dir]
-			if len(head) == 0 || !ok {
+			if len(head) == 0 {
+				continue
+			}
+			sources := change.baseModules(m, baseMods, head, onBase)
+			if len(sources) == 0 {
 				out.Findings = append(out.Findings, DiffFindings(nil, head)...)
 				continue
 			}
-			base, err := a.run(baseRoot, bm)
-			rows := DiffFindings(base, head)
-			for i := 0; err == nil && i < a.baseReruns && len(newFindings(rows)) > 0; i++ {
-				more, _ := a.run(baseRoot, bm)
-				base = append(base, more...)
-				rows = DiffFindings(base, head)
+			var base []Finding
+			var baseErr error
+			for _, bm := range sources {
+				rows, err := a.run(baseRoot, bm)
+				base = append(base, rows...)
+				baseErr = firstError(baseErr, err)
 			}
-			if err != nil {
+			rows := change.diff(base, head)
+			for i := 0; baseErr == nil && i < a.baseReruns && len(newFindings(rows)) > 0; i++ {
+				for _, bm := range sources {
+					more, _ := a.run(baseRoot, bm)
+					base = append(base, more...)
+				}
+				rows = change.diff(base, head)
+			}
+			if baseErr != nil {
 				known := rows[:0]
 				for _, f := range rows {
 					if f.Status == "existing" {
@@ -198,27 +229,22 @@ func compareSides(list []analyzer, root string, mods []Module, baseRoot string, 
 					}
 				}
 				if n := len(rows) - len(known); n > 0 {
-					unknown += n
-					baseErr = err
+					noun := "findings"
+					if n == 1 {
+						noun = "finding"
+					}
+					skipped.add(m, fmt.Sprintf("%d %s not compared, because base did not finish: %s", n, noun, baseErr))
 				}
 				rows = known
 			}
 			out.Findings = append(out.Findings, rows...)
 		}
-		if unknown > 0 {
-			noun := "findings"
-			if unknown == 1 {
-				noun = "finding"
-			}
-			out.Skipped = append(out.Skipped, skipNote(a.name, fmt.Sprintf(
-				"%d %s not compared, because base did not finish: %s", unknown, noun, baseErr)))
-		}
+		out.Skipped = append(out.Skipped, skipped.notes(a.name, len(mods))...)
 	}
-	if len(out.Findings) > maxFindings {
-		out.Findings = out.Findings[:maxFindings]
-	}
-	if len(out.Skipped) > 0 {
-		out.Skipped = uniqueStrings(out.Skipped)
+	var dropped int
+	if out.Findings, dropped = capFindings(out.Findings); dropped > 0 {
+		out.Skipped = append(out.Skipped, skipNote("old findings", fmt.Sprintf(
+			"the report holds %d findings, so %d more that base also has are left out", maxFindings, dropped)))
 	}
 	return out
 }

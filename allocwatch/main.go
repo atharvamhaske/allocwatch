@@ -88,7 +88,8 @@ func cmdAnalyze(args []string) error {
 	fs := flag.NewFlagSet("analyze", flag.ContinueOnError)
 	root := fs.String("root", ".", "head repository root")
 	baseRoot := fs.String("base-root", "", "base checkout")
-	work := fs.String("work", "", "temporary directory for tools and tidy copies")
+	baseRev := fs.String("base-rev", "", "base revision, to follow renamed files")
+	work := fs.String("work", "", "temporary directory for tools")
 	out := fs.String("out", "", "write findings JSON")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -99,6 +100,7 @@ func cmdAnalyze(args []string) error {
 	res, err := RunAnalysis(AnalyzeConfig{
 		Root:        *root,
 		BaseRoot:    *baseRoot,
+		BaseRev:     *baseRev,
 		Work:        *work,
 		Vet:         envOn("ALLOCWATCH_VET", true),
 		Staticcheck: envOn("ALLOCWATCH_STATICCHECK", true),
@@ -109,9 +111,6 @@ func cmdAnalyze(args []string) error {
 	})
 	if err != nil {
 		return err
-	}
-	for _, note := range res.Skipped {
-		fmt.Println(note)
 	}
 	return writeAnalyzeJSON(*out, res)
 }

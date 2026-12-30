@@ -98,8 +98,8 @@ func fakeCompare(reruns int, head fakeResult, base ...fakeResult) (AnalyzeResult
 		calls++
 		return r.rows, r.err
 	}}
-	mods := []Module{{Dir: "."}}
-	return compareSides([]analyzer{a}, "head", mods, "base", mods), calls
+	mods := []Module{{Dir: ".", Path: "example.com/m"}}
+	return compareSides([]analyzer{a}, "head", mods, "base", mods, nil), calls
 }
 
 func TestUnfinishedBaseNeverFails(t *testing.T) {
@@ -110,7 +110,7 @@ func TestUnfinishedBaseNeverFails(t *testing.T) {
 	if len(res.Findings) != 0 {
 		t.Fatalf("nothing can be called new without base: %+v", res.Findings)
 	}
-	want := "Skipped: fake: 2 findings not compared, because base did not finish: the static analysis time budget ran out"
+	want := "Skipped: fake: example.com/m: 2 findings not compared, because base did not finish: the static analysis time budget ran out"
 	if len(res.Skipped) != 1 || res.Skipped[0] != want {
 		t.Fatalf("skipped %q", res.Skipped)
 	}
@@ -158,7 +158,7 @@ func TestModuleMissingOnBaseIsNew(t *testing.T) {
 		}
 		return []Finding{{File: "a.go", Analyzer: "fake", Message: "m"}}, nil
 	}}
-	res := compareSides([]analyzer{a}, "head", []Module{{Dir: "added"}}, "base", nil)
+	res := compareSides([]analyzer{a}, "head", []Module{{Dir: "added"}}, "base", nil, nil)
 	if len(newFindings(res.Findings)) != 1 {
 		t.Fatalf("got %+v", res.Findings)
 	}
@@ -192,7 +192,7 @@ func TestVetComparesWhenBaseHasOldFindings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Findings) != 2 || len(newFindings(res.Findings)) != 1 || res.Skipped == nil || len(res.Skipped) != 0 {
+	if len(res.Findings) != 2 || len(newFindings(res.Findings)) != 1 || len(res.Skipped) != 1 || !strings.Contains(res.Skipped[0], "turned off") {
 		t.Fatalf("want one old and one new finding: %+v %q", res.Findings, res.Skipped)
 	}
 }
@@ -243,5 +243,39 @@ func writeMiniModule(t *testing.T, root, body string) {
 	}
 	if err := os.WriteFile(filepath.Join(root, "demo.go"), []byte(body), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func notesOf(res AnalyzeResult) string { return strings.Join(res.Skipped, "\n") }
+
+func TestSkipNotesNameTheModule(t *testing.T) {
+	mods := []Module{{Dir: ".", Path: "example.com/a"}, {Dir: "b", Path: "example.com/b"}, {Dir: "c"}}
+	fail := map[string]string{}
+	a := analyzer{name: "vet", run: func(root string, m Module) ([]Finding, error) {
+		if reason := fail[m.Dir]; reason != "" {
+			return nil, errors.New(reason)
+		}
+		return nil, nil
+	}}
+	run := func() string { return notesOf(compareSides([]analyzer{a}, "head", mods, "base", mods, nil)) }
+
+	fail["b"] = "broken"
+	if got := run(); got != "Skipped: vet: example.com/b: broken" {
+		t.Errorf("one module: %q", got)
+	}
+	fail["c"] = "slow"
+	if got := run(); got != "Skipped: vet: example.com/b: broken\nSkipped: vet: c: slow" {
+		t.Errorf("two reasons: %q", got)
+	}
+	fail["."], fail["b"], fail["c"] = "slow", "slow", "slow"
+	if got := run(); got != "Skipped: vet: all 3 modules: slow" {
+		t.Errorf("every module: %q", got)
+	}
+	var many skips
+	for i := 0; i < 8; i++ {
+		many.add(Module{Path: "m" + string(rune('0'+i))}, "x")
+	}
+	if got := many.notes("vet", 9)[0]; got != "Skipped: vet: m0, m1, m2, m3, m4 and 3 more: x" {
+		t.Errorf("many modules: %q", got)
 	}
 }

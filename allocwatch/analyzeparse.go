@@ -296,7 +296,7 @@ func raceSites(root, module, chunk string) (string, int, []string) {
 				if file == "" {
 					file, line = path, n
 				}
-				top = path + " " + fn
+				top = path + siteSep + bareFunc(fn)
 				break
 			}
 		}
@@ -306,6 +306,23 @@ func raceSites(root, module, chunk string) (string, int, []string) {
 		}
 	}
 	return file, line, sites
+}
+
+// siteSep sits between the file and the function of a race site.
+const siteSep = "\x00"
+
+// bareFunc drops the import path from a function name. The file already says
+// which package it is, and a moved package has another path.
+func bareFunc(fn string) string {
+	end := strings.IndexAny(fn, "([")
+	if end < 0 {
+		end = len(fn)
+	}
+	slash := strings.LastIndex(fn[:end], "/") + 1
+	if _, name, ok := strings.Cut(fn[slash:], "."); ok {
+		return name
+	}
+	return fn
 }
 
 func framePos(root, module, row string) (string, int) {
@@ -330,9 +347,44 @@ func testsCutShort(raw []byte) bool {
 }
 
 func skipNote(analyzer, reason string) string {
-	reason = clipText(stripControls(reason), 300)
+	reason = clipText(stripControls(reason), 1000)
 	if reason == "" {
 		reason = "the tool did not run"
 	}
 	return fmt.Sprintf("Skipped: %s: %s", analyzer, reason)
+}
+
+// skips collects the modules an analyzer could not finish, so one reason that
+// holds for all of them is one note.
+type skips struct {
+	reasons []string
+	modules map[string][]string
+}
+
+func (s *skips) add(m Module, reason string) {
+	reason = clipText(stripControls(reason), 300)
+	if s.modules == nil {
+		s.modules = map[string][]string{}
+	}
+	if len(s.modules[reason]) == 0 {
+		s.reasons = append(s.reasons, reason)
+	}
+	s.modules[reason] = append(s.modules[reason], clipText(stripControls(firstNonEmpty(m.Path, m.Dir)), 120))
+}
+
+// notes names the modules in every note. all is how many modules there are.
+func (s *skips) notes(analyzer string, all int) []string {
+	var out []string
+	for _, reason := range s.reasons {
+		who := s.modules[reason]
+		names := strings.Join(who[:min(len(who), 5)], ", ")
+		if more := len(who) - 5; more > 0 {
+			names += fmt.Sprintf(" and %d more", more)
+		}
+		if all > 1 && len(who) == all {
+			names = fmt.Sprintf("all %d modules", all)
+		}
+		out = append(out, skipNote(analyzer, names+": "+reason))
+	}
+	return out
 }

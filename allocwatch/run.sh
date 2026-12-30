@@ -671,8 +671,7 @@ profile_seconds=$((leak_stop - SECONDS))
 findings_file="$work/findings.json"
 echo "AllocWatch: static analysis"
 intact "$bin"
-if ! "$bin" analyze -root "$root" -base-root "$base_tree" -work "$work/analyze" -out "$findings_file"; then
-  echo "Skipped: static analysis: the analyzer did not finish"
+if ! "$bin" analyze -root "$root" -base-root "$base_tree" -base-rev "$base_rev" -work "$work/analyze" -out "$findings_file"; then
   printf '%s\n' '{"findings":[],"skipped":["Skipped: static analysis: the analyzer did not finish"]}' > "$findings_file"
 fi
 

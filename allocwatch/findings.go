@@ -14,7 +14,8 @@ import (
 
 const (
 	maxFindingText = 1024
-	maxFindings    = 2000
+	// maxFindings is the size of a report. It limits old findings only.
+	maxFindings = 2000
 )
 
 // Finding is one static analysis result. Status is new or existing after the
@@ -31,7 +32,7 @@ type Finding struct {
 	Key      string `json:"-"`
 	// Match replaces the key for a tool that can report one problem in many
 	// ways. Base has the finding when it has any of these names. A race is
-	// named by its two sites, and a vulnerability by its module and ID.
+	// named by its two sites, and a vulnerability by its ID.
 	Match []string `json:"-"`
 }
 
@@ -96,36 +97,61 @@ func cleanRel(file string) string {
 // has any of its Match names. Keys are counted, so a second copy of an old
 // finding is new. Match names are not.
 func DiffFindings(base, head []Finding) []Finding {
+	return (*Change)(nil).diff(base, head)
+}
+
+// diff is DiffFindings with what git knows. Base findings follow their file when
+// it was renamed. When head has more copies of a finding than base, the new ones
+// are those on lines the pull request added.
+func (c *Change) diff(base, head []Finding) []Finding {
 	seen := map[string]int{}
 	named := map[string]bool{}
 	for _, f := range base {
+		f = c.moved(f)
 		seen[f.stableKey()]++
 		for _, name := range f.Match {
 			named[name] = true
 		}
 	}
-	out := make([]Finding, 0, len(head))
-	for _, f := range head {
-		f = sanitizeFinding(f)
-		key := f.stableKey()
-		f.Status = "new"
-		if len(f.Match) > 0 {
-			for _, name := range f.Match {
-				if named[name] {
+	out := make([]Finding, len(head))
+	take := func(added bool) {
+		for i, f := range head {
+			if f = sanitizeFinding(f); c.isAdded(f.File, f.Line) != added {
+				continue
+			}
+			f.Status = "new"
+			if key := f.stableKey(); len(f.Match) > 0 {
+				if slices.ContainsFunc(f.Match, func(name string) bool { return named[name] }) {
 					f.Status = "existing"
 				}
+			} else if seen[key] > 0 {
+				f.Status = "existing"
+				seen[key]--
 			}
-		} else if seen[key] > 0 {
-			f.Status = "existing"
-			seen[key]--
-		}
-		f.Key = key
-		out = append(out, f)
-		if len(out) >= maxFindings {
-			break
+			out[i] = f
 		}
 	}
+	take(false)
+	take(true)
 	return out
+}
+
+// capFindings drops old findings past the limit. New ones always stay, because
+// they decide the result.
+func capFindings(rows []Finding) (kept []Finding, dropped int) {
+	room := max(0, maxFindings-len(newFindings(rows)))
+	kept = rows[:0]
+	for _, f := range rows {
+		if f.Status != "new" {
+			if room == 0 {
+				dropped++
+				continue
+			}
+			room--
+		}
+		kept = append(kept, f)
+	}
+	return kept, dropped
 }
 
 func newFindings(rows []Finding) []Finding {
