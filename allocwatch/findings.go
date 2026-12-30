@@ -206,29 +206,17 @@ func trustedURL(repoURL, s string) string {
 	return ""
 }
 
+// moduleRel turns a path a tool printed into one relative to the repository. The
+// tools run in the module directory, so a relative path starts there.
 func moduleRel(root, module, file string) string {
-	file = strings.TrimSpace(file)
-	if file == "" {
+	file = strings.ReplaceAll(strings.TrimSpace(file), "\\", "/")
+	switch {
+	case file == "":
 		return ""
+	case path.IsAbs(file):
+		return relToRoot(root, file)
 	}
-	rel := relToRoot(root, file)
-	if rel == "" && path.IsAbs(file) {
-		return ""
-	}
-	if rel != "" && (strings.Contains(file, "/") || module == "" || module == ".") {
-		if module != "" && module != "." && !strings.HasPrefix(rel, module+"/") && rel != module {
-			joined := module + "/" + strings.TrimPrefix(rel, "./")
-			if safeFindingPath(joined) != "" {
-				return joined
-			}
-		}
-		return rel
-	}
-	rel = strings.TrimPrefix(strings.ReplaceAll(file, "\\", "/"), "./")
-	if module != "" && module != "." {
-		rel = module + "/" + rel
-	}
-	return safeFindingPath(rel)
+	return safeFindingPath(path.Join(module, file))
 }
 
 func relToRoot(root, file string) string {

@@ -223,3 +223,18 @@ func TestRelToRootRejectsEscape(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestPackageNamedLikeItsModule(t *testing.T) {
+	for file, want := range map[string]string{
+		"demo/handler.go":          "demo/demo/handler.go",
+		"./demo/handler.go":        "demo/demo/handler.go",
+		"/tmp/repo/demo/demo/a.go": "demo/demo/a.go",
+		"/tmp/repo/other/a.go":     "other/a.go",
+		"../lib/a.go":              "lib/a.go",
+		"../../secret.go":          "",
+	} {
+		if got := moduleRel("/tmp/repo", "demo", file); got != want {
+			t.Errorf("%s: got %q, want %q", file, got, want)
+		}
+	}
+}
