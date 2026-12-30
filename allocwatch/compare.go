@@ -51,7 +51,7 @@ type BenchCompare struct {
 	Allocs  MetricChange
 	Bytes   MetricChange
 	Ns      MetricChange
-	Status  string // compared, added, removed, missing-head
+	Status  string // compared, added, removed
 	Samples int    // on the side with fewer
 }
 

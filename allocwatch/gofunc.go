@@ -108,8 +108,8 @@ func reproduceCommand(b BenchJS) string {
 	return cmd
 }
 
-// WriteFollowUp prints the same next steps to the log. Chainguard Checks keeps
-// no files after a run, so the log has to be enough to continue locally.
+// WriteFollowUp prints the same next steps to the log. The check does not declare
+// any outputs, so on Chainguard Checks the log is all that is left of a run.
 func WriteFollowUp(w io.Writer, root string, doc Document) {
 	if doc.Verdict != "fail" {
 		return
