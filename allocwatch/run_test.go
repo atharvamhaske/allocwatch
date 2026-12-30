@@ -180,6 +180,15 @@ func TestRunWithBrokenPackage(t *testing.T) {
 		runCheck(t, both, map[string]string{"a/work.go": heavy, "b/work.go": broken}).
 			want(t, 1, []string{"example.com/app/a BenchmarkDo"}, "does not build on head")
 	})
+	t.Run("broken on both sides", func(t *testing.T) {
+		base := map[string]string{"go.mod": goMod, "work.go": broken, "work_test.go": benchDo, "ok/go.mod": "module example.com/ok\n\ngo 1.21\n", "ok/work.go": lean}
+		runCheck(t, base, map[string]string{"ok/vet.go": "package work\n\nimport \"fmt\"\n\nfunc V() { fmt.Printf(\"%d\", \"x\") }\n"}, "ALLOCWATCH_VET=1").
+			want(t, 1, nil, "example.com/app: does not build", "ok/vet.go:5 vet")
+	})
+	t.Run("needs a newer Go on both sides", func(t *testing.T) {
+		base := map[string]string{"go.mod": "module example.com/app\n\ngo 1.999\n", "work.go": lean, "work_test.go": benchDo}
+		runCheck(t, base, map[string]string{"work.go": heavy}).want(t, 0, nil, "example.com/app: needs a newer Go than go1.")
+	})
 	t.Run("needs a newer Go", func(t *testing.T) {
 		runCheck(t, both, map[string]string{"go.mod": "module example.com/app\n\ngo 1.999\n"}).
 			want(t, 2, nil, "example.com/app/a: needs a newer Go than go1.")

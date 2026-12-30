@@ -638,8 +638,6 @@ recheck_stop=$((budget_start + budget_s * 75 / 100))
 leak_stop=$((budget_start + budget_s))
 
 broken=0
-unbuilt=0
-measured=0
 has_base=()
 cost=()
 queue=()
@@ -660,19 +658,13 @@ for i in "${!pkgs[@]}"; do
     broken=$((broken + 1))
     note "$import" broken "$head_error on head, but builds on base"
   elif [ -n "$head_error" ]; then
-    unbuilt=$((unbuilt + 1))
     note "$import" bench "$head_error"
   elif [ -n "$base_error" ]; then
     note "$import" bench "$base_error on base, so there is nothing to compare"
-    measured=$((measured + 1))
   else
     queue+=("$i")
-    measured=$((measured + 1))
   fi
 done
-if [ "$measured" -eq 0 ] && [ "$broken" -eq 0 ] && [ "$unbuilt" -gt 0 ]; then
-  die "no package with benchmarks could be built here, so nothing was measured"
-fi
 
 # Every package gets a first round before any gets a second. When time runs out,
 # all of them have some samples instead of a few having all of them.
