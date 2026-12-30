@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -91,12 +92,7 @@ func WriteReport(w io.Writer, in ReportInput) (bool, error) {
 			cmps[i].Line = loc.Line
 		}
 	}
-	leaks := CompareLeaks(in.BaseLeaks, in.HeadLeaks, in.LeakSlack)
-	for i := range leaks {
-		file, line := findGoStmt(in.Root, leaks[i].Dir)
-		leaks[i].File = file
-		leaks[i].Line = line
-	}
+	leaks := placeLeaks(in.Root, CompareLeaks(in.BaseLeaks, in.HeadLeaks, in.LeakSlack))
 
 	failed := false
 	var findings []string
@@ -455,12 +451,13 @@ func loadLeakFile(path string) ([]LeakResult, error) {
 				return nil, fmt.Errorf("bad leak delta in %q", line)
 			}
 		}
-		out = append(out, LeakResult{
-			Package: parts[0],
-			Dir:     parts[1],
-			Delta:   delta,
-			Status:  parts[3],
-		})
+		row := LeakResult{Package: parts[0], Dir: parts[1], Delta: delta, Status: parts[3]}
+		if len(parts) > 4 {
+			if err := json.Unmarshal([]byte(parts[4]), &row.Sites); err != nil {
+				return nil, fmt.Errorf("bad leak sites in %q", line)
+			}
+		}
+		out = append(out, row)
 	}
 	return out, nil
 }

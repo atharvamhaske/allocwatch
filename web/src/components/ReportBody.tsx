@@ -30,8 +30,7 @@ export function ReportBody({ report }: { report: Report }) {
                 <ItemHead name={row.package} place={<Place report={report} file={row.file} line={row.line} />} />
                 <p className={cn(body, "mt-2 text-[14px]")}>
                   The tests left {plural(row.headDelta ?? 0, "goroutine")} running. On base they left{" "}
-                  {formatNumber(row.baseDelta ?? 0)}. The line is the first <code className="font-mono">go</code>{" "}
-                  statement in the package, so start there.
+                  {formatNumber(row.baseDelta ?? 0)}. The line started a goroutine that is still running.
                 </p>
               </article>
             ))}

@@ -172,12 +172,7 @@ func BuildDocument(in ReportInput, meta ReportMeta) (Document, bool, error) {
 			cmps[i].Line = loc.Line
 		}
 	}
-	leaks := CompareLeaks(in.BaseLeaks, in.HeadLeaks, in.LeakSlack)
-	for i := range leaks {
-		file, line := findGoStmt(in.Root, leaks[i].Dir)
-		leaks[i].File = file
-		leaks[i].Line = line
-	}
+	leaks := placeLeaks(in.Root, CompareLeaks(in.BaseLeaks, in.HeadLeaks, in.LeakSlack))
 	failedSet := map[string]bool{}
 	for _, leak := range leaks {
 		failedSet[leak.Package] = true

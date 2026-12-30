@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -17,7 +18,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: allocwatch <scan|probe|limit|noisy|analyze|report|upload> ...")
+		fmt.Fprintln(os.Stderr, "usage: allocwatch <scan|probe|sites|limit|noisy|analyze|report|upload> ...")
 		os.Exit(2)
 	}
 	build.Default.BuildTags = tagsFrom(os.Getenv("GOFLAGS"))
@@ -27,6 +28,8 @@ func main() {
 		err = cmdScan(os.Args[2:])
 	case "probe":
 		err = cmdProbe(os.Args[2:])
+	case "sites":
+		err = cmdSites(os.Args[2:])
 	case "analyze":
 		err = cmdAnalyze(os.Args[2:])
 	case "noisy":
@@ -141,6 +144,24 @@ func cmdProbe(args []string) error {
 		}
 	}
 	fmt.Println("ok")
+	return nil
+}
+
+// cmdSites prints how many goroutines a probe found, a tab, and where they start.
+func cmdSites(args []string) error {
+	if len(args) != 2 {
+		return fmt.Errorf("usage: allocwatch sites <root> <file from the probe>")
+	}
+	dump, err := os.ReadFile(args[1])
+	if err != nil {
+		return err
+	}
+	count, sites := leakSites(args[0], dump)
+	raw, err := json.Marshal(append([]LeakSite{}, sites...))
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%d\t%s\n", count, raw)
 	return nil
 }
 

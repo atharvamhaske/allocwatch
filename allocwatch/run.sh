@@ -394,14 +394,15 @@ run_pair() {
   return 1
 }
 
-# run_leak counts leftover goroutines in one tree. It sets leak_delta, or
-# leak_error when there is no trustworthy number.
+# run_leak counts leftover goroutines in one tree. It sets leak_delta and
+# leak_sites, or leak_error when there is no trustworthy number.
 run_leak() {
   local tree=$1 mod=$2 pkg=$3 vendor=$4 seconds=$5
-  local dir result="$work/leak_delta.txt" log="$work/leak.log" status
+  local dir result="$work/leak.stacks" log="$work/leak.log" status
   dir=$(in_tree "$tree" "$pkg")
   leak_error=""
   leak_delta=0
+  leak_sites="[]"
   rm -f "$result"
   intact "$bin"
   status=$("$bin" probe -pkgdir "$dir" -out "$work/probe_test.go" -result "$result" -overlay "$work/overlay.json") \
@@ -415,24 +416,30 @@ run_leak() {
     use_module "$tree" "$mod" "$vendor"
     # go vet does not see overlay files and fails with "no such file".
     # The leak run only needs the test binary, so vet stays off here.
-    go test -count=1 -vet=off -timeout "${seconds}s" -overlay "$work/overlay.json" .
+    # The stacks need full paths and the goroutines that led to each one.
+    export GODEBUG="${GODEBUG:+$GODEBUG,}tracebackancestors=5"
+    go test -count=1 -vet=off -trimpath=false -timeout "${seconds}s" -overlay "$work/overlay.json" .
   ) > "$log" 2>&1 < /dev/null; then
     if grep -aq '^panic: test timed out after' "$log"; then
       leak_error="tests did not finish in ${seconds}s"
+      return 0
+    elif grep -aq -e '\[build failed\]' -e '\[setup failed\]' "$log"; then
+      leak_error="tests do not build"
     else
       leak_error="tests fail"
-      { grep -a -e '--- FAIL' -e '^FAIL' -e '^panic:' "$log" || tail -n 10 "$log"; } | head -n 10 | quote_log
     fi
+    { grep -a -e '--- FAIL' -e '^FAIL' -e '^panic:' -e '\.go:[0-9]*:' "$log" || tail -n 10 "$log"; } | head -n 10 | quote_log
     return 0
   fi
   [ -f "$result" ] || { leak_error="tests exit before the count"; return 0; }
-  leak_delta=$(tr -d '[:space:]' < "$result")
-  [[ "$leak_delta" =~ ^[0-9]+$ ]] || die "leak probe wrote a bad result for $pkg"
+  intact "$bin"
+  "$bin" sites "$tree" "$result" > "$work/leak.sites" || die "could not read the leak probe result for $pkg"
+  IFS=$'\t' read -r leak_delta leak_sites < "$work/leak.sites"
 }
 
 leak_row() {
   intact "$5"
-  printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" >> "$5"
+  printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "${6:-[]}" >> "$5"
   seal "$5"
 }
 
@@ -440,7 +447,7 @@ leak_row() {
 # look like a leak, so a rise has to show up three times before it counts.
 check_leak() {
   local mod=$1 pkg=$2 import=$3 has_main=$4 seconds=$5
-  local bmod=${base_mod_of[$pkg]:-} has_base_tests=0 try h b=0
+  local bmod=${base_mod_of[$pkg]:-} has_base_tests=0 try h b=0 h_sites b_sites="[]"
   [ -z "${base_leak_main[$pkg]+x}" ] || has_base_tests=1
   if [ "$has_main" = "1" ] || [ "${base_leak_main[$pkg]:-0}" = "1" ]; then
     leak_row "$import" "$pkg" 0 skipped-testmain "$head_leak"
@@ -454,7 +461,9 @@ check_leak() {
       note "$import" leak "leak check skipped: $leak_error on head"
       return 0
     fi
-    [ "$try" -gt 1 ] && [ "$leak_delta" -ge "$h" ] || h=$leak_delta
+    if [ "$try" -eq 1 ] || [ "$leak_delta" -lt "$h" ]; then
+      h=$leak_delta h_sites=$leak_sites
+    fi
     if [ "$has_base_tests" = 1 ]; then
       run_leak "$base_tree" "$bmod" "$pkg" "${base_vendor_of[$bmod]:-0}" "$seconds"
       if [ -n "$leak_error" ]; then
@@ -462,14 +471,16 @@ check_leak() {
         note "$import" leak "leak check skipped: $leak_error on base"
         return 0
       fi
-      [ "$leak_delta" -le "$b" ] || b=$leak_delta
+      if [ "$leak_delta" -gt "$b" ]; then
+        b=$leak_delta b_sites=$leak_sites
+      fi
     fi
     if [ "$h" -le $((b + leak_slack)) ] || [ "$SECONDS" -ge "$leak_stop" ]; then
       break
     fi
   done
-  leak_row "$import" "$pkg" "$h" measured "$head_leak"
-  [ "$has_base_tests" = 0 ] || leak_row "$import" "$pkg" "$b" measured "$base_leak"
+  leak_row "$import" "$pkg" "$h" measured "$head_leak" "$h_sites"
+  [ "$has_base_tests" = 0 ] || leak_row "$import" "$pkg" "$b" measured "$base_leak" "$b_sites"
 }
 
 head_bench="$work/head.bench"

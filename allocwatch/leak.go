@@ -8,6 +8,7 @@ import (
 	"os"
 	pathpkg "path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,6 +20,16 @@ type LeakResult struct {
 	Dir     string
 	Delta   int
 	Status  string // measured, skipped-testmain, missing
+	Sites   []LeakSite
+}
+
+// LeakSite is a place in the repository that started goroutines which outlived
+// the tests. File is empty when no frame of the stack is in the repository.
+type LeakSite struct {
+	File  string `json:"file"`
+	Line  int    `json:"line"`
+	Func  string `json:"func"`
+	Count int    `json:"count"`
 }
 
 // LeakFinding is a package whose head leak is worse than base.
@@ -156,43 +167,128 @@ func checkResultPath(path string) error {
 	return nil
 }
 
+// probeSource imports under names of its own, because the package under test may
+// already use the short ones.
 func probeSource(pkg, resultPath string) string {
 	// strconv.Quote keeps the path a valid Go string even if it has quotes.
-	quoted := strconv.Quote(resultPath)
-	return fmt.Sprintf(`package %s
+	return strings.NewReplacer("PACKAGE", pkg, "RESULT", strconv.Quote(resultPath)).Replace(probeText)
+}
+
+// The probe tells goroutines apart by their number, which Go never uses twice.
+// It leaves out the ones the runtime starts, and the one that os/signal starts
+// for the first Notify and keeps until the process ends.
+const probeText = `package PACKAGE
 
 import (
-	"os"
-	"runtime"
-	"strconv"
-	"testing"
-	"time"
+	allocwatchbytes "bytes"
+	allocwatchos "os"
+	allocwatchruntime "runtime"
+	allocwatchtesting "testing"
+	allocwatchtime "time"
 )
 
-func TestMain(m *testing.M) {
-	before := allocwatchGoroutines()
+func TestMain(m *allocwatchtesting.M) {
+	before := map[string]bool{}
+	for _, stack := range allocwatchStacks() {
+		before[allocwatchID(stack)] = true
+	}
 	code := m.Run()
-	after := allocwatchGoroutines()
+	left := allocwatchLeft(before)
 	// Goroutines that are still shutting down are not leaks. Give them time.
-	for deadline := time.Now().Add(2 * time.Second); after > before && time.Now().Before(deadline); {
-		after = allocwatchGoroutines()
+	for end := allocwatchtime.Now().Add(2 * allocwatchtime.Second); len(left) > 0 && allocwatchtime.Now().Before(end); {
+		left = allocwatchLeft(before)
 	}
-	delta := after - before
-	if delta < 0 {
-		delta = 0
-	}
-	_ = os.WriteFile(%s, []byte(strconv.Itoa(delta)+"\n"), 0o644)
-	os.Exit(code)
+	_ = allocwatchos.WriteFile(RESULT, allocwatchbytes.Join(left, []byte("\n\n")), 0o644)
+	allocwatchos.Exit(code)
 }
 
-func allocwatchGoroutines() int {
-	runtime.GC()
-	time.Sleep(30 * time.Millisecond)
-	runtime.GC()
-	time.Sleep(30 * time.Millisecond)
-	return runtime.NumGoroutine()
+func allocwatchLeft(before map[string]bool) [][]byte {
+	allocwatchruntime.GC()
+	allocwatchtime.Sleep(30 * allocwatchtime.Millisecond)
+	allocwatchruntime.GC()
+	allocwatchtime.Sleep(30 * allocwatchtime.Millisecond)
+	var left [][]byte
+	for _, stack := range allocwatchStacks() {
+		if !before[allocwatchID(stack)] &&
+			!allocwatchbytes.Contains(stack, []byte("\ncreated by runtime.")) &&
+			!allocwatchbytes.Contains(stack, []byte("\nos/signal.loop(")) &&
+			!allocwatchbytes.Contains(stack, []byte("\nos/signal.signal_recv(")) {
+			left = append(left, stack)
+		}
+	}
+	return left
 }
-`, pkg, quoted)
+
+func allocwatchStacks() [][]byte {
+	buf := make([]byte, 1<<20)
+	for {
+		n := allocwatchruntime.Stack(buf, true)
+		if n < len(buf) || len(buf) >= 1<<28 {
+			return allocwatchbytes.Split(allocwatchbytes.TrimSpace(buf[:n]), []byte("\n\n"))
+		}
+		buf = make([]byte, 2*len(buf))
+	}
+}
+
+func allocwatchID(stack []byte) string {
+	head, _, _ := allocwatchbytes.Cut(stack, []byte(" ["))
+	return string(head)
+}
+`
+
+var goroutineHead = regexp.MustCompile(`(?m)^goroutine \d+ `)
+
+// leakSites reads the stacks the probe wrote. It returns how many goroutines are
+// left and where the repository started them.
+func leakSites(root string, dump []byte) (int, []LeakSite) {
+	starts := goroutineHead.FindAllIndex(dump, -1)
+	var sites []LeakSite
+	for i, at := range starts {
+		end := len(dump)
+		if i+1 < len(starts) {
+			end = starts[i+1][0]
+		}
+		site := startOf(root, string(dump[at[0]:end]))
+		known := slices.IndexFunc(sites, func(s LeakSite) bool { return s.File == site.File && s.Line == site.Line })
+		if known < 0 {
+			sites = append(sites, site)
+			known = len(sites) - 1
+		}
+		sites[known].Count++
+	}
+	slices.SortStableFunc(sites, func(a, b LeakSite) int { return b.Count - a.Count })
+	return len(starts), sites[:min(len(sites), 50)]
+}
+
+// startOf finds the line in the repository that led to a goroutine. The best one
+// is behind "created by". When a library started it, the stacks of its ancestors
+// have the call into that library. The frames of the goroutine come last.
+func startOf(root, stack string) LeakSite {
+	lines := strings.Split(stack, "\n")
+	created := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, "created by ") })
+	for _, from := range []int{max(created, 0), 0} {
+		for i := from; i+1 < len(lines); i++ {
+			if !strings.HasPrefix(lines[i+1], "\t") {
+				continue
+			}
+			place, _, _ := strings.Cut(strings.TrimSpace(lines[i+1]), " +0x")
+			colon := strings.LastIndex(place, ":")
+			if colon < 0 {
+				continue
+			}
+			line, err := strconv.Atoi(place[colon+1:])
+			file := relToRoot(root, place[:colon])
+			if err != nil || file == "" || pathpkg.Base(file) == probeFileName || strings.HasPrefix(file, "vendor/") || strings.Contains(file, "/vendor/") {
+				continue
+			}
+			fn, _, _ := strings.Cut(strings.TrimPrefix(lines[i], "created by "), " in goroutine ")
+			if open := strings.LastIndex(fn, "("); open > 0 && strings.HasSuffix(fn, ")") {
+				fn = fn[:open]
+			}
+			return LeakSite{File: file, Line: line, Func: bareFunc(fn)}
+		}
+	}
+	return LeakSite{}
 }
 
 // CompareLeaks fails a package when head leftover goroutines exceed base
@@ -216,52 +312,63 @@ func CompareLeaks(base, head []LeakResult, slack int) []LeakFinding {
 			baseKnown = true
 		}
 		if h.Delta > baseDelta+slack && h.Delta > 0 {
+			site := newSite(b.Sites, h.Sites)
 			out = append(out, LeakFinding{
 				Package:   h.Package,
 				Dir:       h.Dir,
 				BaseDelta: baseDelta,
 				HeadDelta: h.Delta,
 				BaseKnown: baseKnown,
+				File:      site.File,
+				Line:      site.Line,
 			})
 		}
 	}
 	return out
 }
 
-// findGoStmt points at the first go statement of a package. When the goroutine
-// starts elsewhere, it points at a test file, because an annotation needs a file.
-func findGoStmt(root, pkgDir string) (string, int) {
-	dir := filepath.Join(root, pkgDir)
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return pkgDir, 1
+// newSite picks the place that starts the most goroutines base does not start. It
+// goes by function, because a change can move the lines.
+func newSite(base, head []LeakSite) LeakSite {
+	perFunc := func(sites []LeakSite, s LeakSite) (n int) {
+		for _, o := range sites {
+			if o.File == s.File && o.Func == s.Func {
+				n += o.Count
+			}
+		}
+		return n
 	}
-	// Non-test files first: a goroutine in the code matters more than one a test starts.
-	slices.SortStableFunc(entries, func(a, b os.DirEntry) int {
-		return strings.Count(a.Name(), "_test.go") - strings.Count(b.Name(), "_test.go")
-	})
-	fallback := pkgDir
+	var best LeakSite
+	most := 0
+	for _, s := range head {
+		if rise := perFunc(head, s) - perFunc(base, s); s.File != "" && rise > most {
+			best, most = s, rise
+		}
+	}
+	return best
+}
+
+// placeLeaks gives a leak without a place in the repository a file of the
+// package, because an annotation needs one.
+func placeLeaks(root string, leaks []LeakFinding) []LeakFinding {
+	for i, leak := range leaks {
+		if leak.File == "" {
+			leaks[i].File, leaks[i].Line = packageFile(root, leak.Dir), 1
+		}
+	}
+	return leaks
+}
+
+func packageFile(root, pkgDir string) string {
+	entries, _ := os.ReadDir(filepath.Join(root, filepath.FromSlash(pkgDir)))
+	found := pkgDir
 	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") {
-			continue
-		}
-		path := filepath.Join(dir, e.Name())
-		fallback = pathpkg.Join(pkgDir, e.Name())
-		data, err := os.ReadFile(path)
-		if err != nil {
-			continue
-		}
-		lines := strings.Split(string(data), "\n")
-		for i, line := range lines {
-			trim := strings.TrimSpace(line)
-			if strings.HasPrefix(trim, "go ") || strings.HasPrefix(trim, "go\t") {
-				rel, relErr := filepath.Rel(root, path)
-				if relErr != nil {
-					rel = path
-				}
-				return filepath.ToSlash(rel), i + 1
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".go") {
+			found = pathpkg.Join(pkgDir, e.Name())
+			if strings.HasSuffix(e.Name(), "_test.go") {
+				break
 			}
 		}
 	}
-	return fallback, 1
+	return found
 }

@@ -262,7 +262,7 @@ These use files on the machine that ran the check. For a run on Checks, copy the
 
 The check does not use `go.uber.org/goleak`. That library needs a dependency and a `TestMain` in every package, so it cannot run in a repo it has never seen.
 
-AllocWatch injects a `TestMain` through `go test -overlay` instead. It counts goroutines before and after the tests, after a short wait and a GC. Head fails when it leaves more behind than base.
+AllocWatch injects a `TestMain` through `go test -overlay` instead. It reads the stacks of all goroutines before and after the tests, after a short wait and a GC. Head fails when it leaves more behind than base, and the report points at the line that started the extra one. If a library started it, the line is your call into that library. The goroutine that `os/signal` keeps for the whole process does not count.
 
 The cost is that it skips any package with its own `TestMain`. The log names each one it skipped.
 

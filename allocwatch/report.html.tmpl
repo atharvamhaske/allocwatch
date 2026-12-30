@@ -143,7 +143,7 @@
   {{- range leaked .Leaks}}
   <article>
     <div class="head"><h3>{{.Package}}</h3>{{if .File}}<code>{{place .File .Line}}</code>{{end}}</div>
-    <p>Goroutines left after the tests went from {{num .BaseDelta}} to {{num .HeadDelta}}. The line is the first <code>go</code> statement in the package, so start there.</p>
+    <p>Goroutines left after the tests went from {{num .BaseDelta}} to {{num .HeadDelta}}. The line started a goroutine that is still running.</p>
   </article>
   {{end}}
   {{- range newFinding .Findings}}

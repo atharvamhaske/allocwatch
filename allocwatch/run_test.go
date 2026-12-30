@@ -249,6 +249,34 @@ func TestRunWithSlowGoroutineExit(t *testing.T) {
 	})
 }
 
+func TestRunNamesTheLineThatLeaks(t *testing.T) {
+	work := "package work\n\nimport \"time\"\n\nvar Second = time.Second\n\nfunc finishes() {\n\tgo func() {}()\n}\n"
+	head := map[string]string{
+		"work.go": work + "\nfunc Start() {\n\tfinishes()\n\tgo time.Sleep(time.Hour)\n}\n",
+	}
+	head["work_test.go"] = testOf("func TestStart(t *testing.T) { Start() }")
+	base := map[string]string{"go.mod": goMod, "work.go": work, "work_test.go": testOf("func TestStart(t *testing.T) { finishes() }")}
+	t.Run("in the package", func(t *testing.T) {
+		runCheck(t, base, head).want(t, 1, nil, "work.go:13 example.com/app leftover goroutines 0 -> 1")
+	})
+	t.Run("in a library", func(t *testing.T) {
+		runCheck(t, base, map[string]string{
+			"work_test.go": testOf("func TestStart(t *testing.T) {\n\tfinishes()\n\thttptest.NewServer(nil)\n}", "net/http/httptest"),
+		}, "GOFLAGS=-trimpath").want(t, 1, nil, "work_test.go:11 example.com/app leftover goroutines 0 -> 1")
+	})
+}
+
+func TestRunAllowsSignalHandlers(t *testing.T) {
+	base := map[string]string{"go.mod": goMod, "work.go": lean, "work_test.go": testOf("func TestDo(t *testing.T) { Do() }")}
+	notify := func(rest string) map[string]string {
+		return map[string]string{"work_test.go": testOf("func TestDo(t *testing.T) {\n\t_, stop := signal.NotifyContext(context.Background(), os.Interrupt)\n\t"+rest+"\n}", "context", "os", "os/signal")}
+	}
+	t.Run("stopped", func(t *testing.T) { runCheck(t, base, notify("stop()")).want(t, 0, nil) })
+	t.Run("forgotten", func(t *testing.T) {
+		runCheck(t, base, notify("_ = stop")).want(t, 1, nil, "work_test.go:13 example.com/app leftover goroutines 0 -> 1")
+	})
+}
+
 func TestRunWithoutCCompiler(t *testing.T) {
 	// A PATH with everything on it except the C compilers.
 	tools := t.TempDir()
