@@ -227,7 +227,10 @@ export function findingHref(report: Report, url: string): string | null {
 /** One sentence for each thing that went wrong, or one that says nothing did. */
 export function headline(report: Report): string[] {
   if (report.verdict === "skipped") return ["Nothing to compare."];
-  if (report.verdict === "pass") return ["No allocation regression."];
+  if (report.verdict === "pass") {
+    const compared = report.benchmarks.some((row) => row.verdict === "ok");
+    return [compared ? "No allocation regression." : "Passed, with no benchmark to compare."];
+  }
   const regressed = report.benchmarks.filter((row) => row.verdict === "regressed").length;
   const leaked = report.leaks.filter((row) => row.verdict === "leaked").length;
   const found = report.findings.filter((row) => row.status === "new").length;

@@ -39,7 +39,8 @@ export function ReportBody({ report }: { report: Report }) {
       ) : null}
       <Findings report={report} />
       {report.benchmarks.length > 0 ? <BenchTable report={report} /> : null}
-      {report.leaks.length + report.skipped.length > 0 ? <Goroutines report={report} /> : null}
+      <Unmeasured report={report} />
+      {report.leaks.length > 0 ? <Goroutines report={report} /> : null}
       {report.verdict !== "pass" && report.hints.length + report.steps.length > 0 ? <NextSteps report={report} /> : null}
     </>
   );
@@ -321,11 +322,29 @@ function compare(a: BenchRow, b: BenchRow, key: SortKey): number {
   return x === y ? 0 : x - y;
 }
 
+/** Packages with benchmarks that could not be compared. What the leak check skipped is in the goroutine list. */
+function Unmeasured({ report }: { report: Report }) {
+  const inLeaks = new Set(report.leaks.map((row) => JSON.stringify([row.package, row.reason])));
+  const rows = report.skipped.filter((row) => row.package && !inLeaks.has(JSON.stringify([row.package, row.reason])));
+  if (rows.length === 0) return null;
+  return (
+    <Section title="Not fully measured" intro="A change in these packages can go unnoticed.">
+      <ul className="mt-7">
+        {rows.map((row) => (
+          <li
+            key={`${row.package} ${row.reason}`}
+            className="grid gap-1 border-t border-line py-3 text-[13px] sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] sm:gap-6"
+          >
+            <span className="min-w-0 break-words font-mono text-ink">{row.package}</span>
+            <span className="min-w-0 break-words leading-[1.6] text-muted">{row.reason}</span>
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+}
+
 function Goroutines({ report }: { report: Report }) {
-  // A package that is skipped for its TestMain is in both lists.
-  const shown = new Set(report.leaks.map((row) => row.package));
-  const skipped = report.skipped.filter((row) => row.package && !shown.has(row.package));
-  if (report.leaks.length + skipped.length === 0) return null;
   return (
     <Section title="Goroutines left after the tests">
       <ul className="mt-7">
@@ -345,11 +364,6 @@ function Goroutines({ report }: { report: Report }) {
               )}
               <VerdictLabel verdict={row.verdict} />
             </span>
-          </li>
-        ))}
-        {skipped.map((row) => (
-          <li key={row.package} className="border-t border-line py-3 text-[13px] text-muted">
-            <span className="font-mono text-ink">{row.package}</span> {row.reason}
           </li>
         ))}
       </ul>

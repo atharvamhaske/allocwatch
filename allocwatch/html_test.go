@@ -76,7 +76,8 @@ func TestHTMLShowsEachVerdict(t *testing.T) {
 		want []string
 	}{
 		"fail":    {fail, []string{"1 benchmark regressed.", "1 package leaks.", "demo/handler_test.go:21", "1,008 → 1,691", "&#43;68%", "width: 60%", "0 → 2"}},
-		"pass":    {Document{Verdict: "pass"}, []string{"No allocation regression."}},
+		"pass":    {Document{Verdict: "pass", Benchmarks: []BenchJS{{Name: "BenchmarkEncode", Verdict: "ok"}}}, []string{"No allocation regression."}},
+		"nothing": {Document{Verdict: "pass"}, []string{"Passed, with no benchmark to compare."}},
 		"skipped": {Document{Verdict: "skipped", Skipped: []SkipJS{{Reason: "No Go modules found."}}}, []string{"Nothing to compare.", "No Go modules found."}},
 	}
 	for name, tc := range cases {
@@ -102,8 +103,25 @@ func TestHTMLShowsUnfinishedAnalyzers(t *testing.T) {
 			t.Errorf("%s: notes %q", verdict, got)
 		}
 	}
-	page := renderHTML(t, Document{Verdict: "pass", Skipped: []SkipJS{{Reason: note}, {Package: "demo", Reason: "has TestMain"}}})
-	if strings.Count(page, note) != 1 || strings.Contains(page, "has TestMain") {
-		t.Fatalf("want one analyzer note:\n%s", page)
+	page := renderHTML(t, Document{Verdict: "pass", Skipped: []SkipJS{{Reason: note}, {Package: "demo", Reason: "has TestMain"}},
+		Leaks: []LeakJS{{Package: "demo", Verdict: "skipped", Reason: "has TestMain"}}})
+	if strings.Count(page, note) != 1 || strings.Count(page, "has TestMain") != 1 {
+		t.Fatalf("want one analyzer note and one leak row:\n%s", page)
+	}
+}
+
+func TestHTMLShowsUnmeasuredBenchmarks(t *testing.T) {
+	doc := Document{
+		Verdict: "pass",
+		Leaks:   []LeakJS{{Package: "example.com/app/a", Verdict: "ok"}},
+		Skipped: []SkipJS{{Package: "example.com/app/a", Reason: "ran out of time after 30s"}, {Reason: "Skipped: vet: x"}},
+	}
+	page := renderHTML(t, doc)
+	if !strings.Contains(page, "<h2>Not fully measured</h2>") || strings.Count(page, "ran out of time after 30s") != 1 {
+		t.Errorf("the page hides a package that was not measured:\n%s", page)
+	}
+	doc.Skipped = doc.Skipped[1:]
+	if page := renderHTML(t, doc); strings.Contains(page, "Not fully measured") {
+		t.Error("everything was measured")
 	}
 }

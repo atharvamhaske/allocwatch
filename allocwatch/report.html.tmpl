@@ -7,7 +7,7 @@
 <meta name="referrer" content="no-referrer">
 <title>AllocWatch report: {{.Verdict}}</title>
 <style>
-  /* The same tokens as web/src/index.css. */
+  /* The same tokens as web/src/app/globals.css. */
   :root { --canvas: #fbfbff; --paper: #ffffff; --ink: #0d161c; --muted: #3d4449; --faint: #565c60; --line: #e7e8e8; --rest: #b7babc; --accent: #6226fb; }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body { background: var(--canvas); color: var(--ink); font: 14px/1.7 Inter, system-ui, sans-serif; padding: 0 32px; -webkit-text-size-adjust: 100%; }
@@ -171,6 +171,17 @@
     {{- end}}
     </tbody>
   </table>
+</section>
+{{end}}
+{{- with unmeasured .}}
+<section>
+  <h2>Not fully measured</h2>
+  <p>A change in these packages can go unnoticed.</p>
+  <ul class="rows">
+  {{- range .}}
+    <li><span><span class="mono">{{.Package}}</span> {{.Reason}}</span></li>
+  {{- end}}
+  </ul>
 </section>
 {{end}}
 {{- $notes := analyzerNotes .}}

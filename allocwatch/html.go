@@ -7,6 +7,7 @@ import (
 	"html/template"
 	"math"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -43,6 +44,7 @@ var reportTemplate = template.Must(template.New("report").Funcs(template.FuncMap
 		return keep(rows, func(r Finding) bool { return r.Status == "existing" })
 	},
 	"analyzerNotes": analyzerNotes,
+	"unmeasured":    unmeasured,
 	"named": func(name string, m MetricJS) any {
 		return struct {
 			Name string
@@ -81,6 +83,16 @@ func analyzerNotes(doc Document) []string {
 	return out
 }
 
+// unmeasured lists the packages with benchmarks that could not be compared. What the
+// leak check skipped is in the goroutine list already.
+func unmeasured(doc Document) []SkipJS {
+	return keep(doc.Skipped, func(row SkipJS) bool {
+		return row.Package != "" && !slices.ContainsFunc(doc.Leaks, func(l LeakJS) bool {
+			return l.Package == row.Package && l.Reason == row.Reason
+		})
+	})
+}
+
 func keep[T any](rows []T, want func(T) bool) []T {
 	var out []T
 	for _, row := range rows {
@@ -97,6 +109,9 @@ func headline(doc Document) []string {
 	case "skipped":
 		return []string{"Nothing to compare."}
 	case "pass":
+		if !slices.ContainsFunc(doc.Benchmarks, func(r BenchJS) bool { return r.Verdict == "ok" }) {
+			return []string{"Passed, with no benchmark to compare."}
+		}
 		return []string{"No allocation regression."}
 	}
 	var out []string
