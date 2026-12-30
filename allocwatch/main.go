@@ -4,10 +4,13 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"go/build"
 	"os"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -17,6 +20,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage: allocwatch <scan|probe|limit|noisy|analyze|report|upload> ...")
 		os.Exit(2)
 	}
+	build.Default.BuildTags = tagsFrom(os.Getenv("GOFLAGS"))
 	var err error
 	switch os.Args[1] {
 	case "scan":
@@ -49,6 +53,18 @@ func main() {
 		os.Exit(2)
 	}
 }
+
+// tagsFrom reads the build tags out of GOFLAGS, so the scan picks the same files
+// as go does. go lets an entry have quotes around it, and the last -tags wins.
+func tagsFrom(flags string) []string {
+	var tags []string
+	for _, m := range tagsFlag.FindAllStringSubmatch(flags, -1) {
+		tags = strings.FieldsFunc(m[1]+m[2]+m[3], func(r rune) bool { return r == ',' || r == ' ' })
+	}
+	return tags
+}
+
+var tagsFlag = regexp.MustCompile(`(?:^|\s)(?:'--?tags=([^']*)'|"--?tags=([^"]*)"|--?tags=(\S*))`)
 
 func cmdScan(args []string) error {
 	fs := flag.NewFlagSet("scan", flag.ContinueOnError)

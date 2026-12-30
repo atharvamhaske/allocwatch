@@ -36,7 +36,7 @@ tmpdir=${TMPDIR:-/var/tmp}
 case "$tmpdir" in
   /|/var|/usr|/home|/root|"") die "TMPDIR is not a safe temporary directory" ;;
 esac
-work=$(mktemp -d "$tmpdir/allocwatch-XXXXXXXX")
+work=$(cd "$(mktemp -d "$tmpdir/allocwatch-XXXXXXXX")" && pwd -P)
 base_tree="$work/base"
 bin="$work/allocwatch"
 
@@ -178,6 +178,11 @@ echo "AllocWatch: building comparer"
 ) || die "could not build the comparer"
 seal "$bin"
 
+# Build tags and other flags of yours apply to every build, and to the files that
+# scan picks. go env also reads the ones set with go env -w.
+GOFLAGS=$(cd "$work" && GOWORK=off go env GOFLAGS)
+export GOFLAGS
+
 scan_file="$work/head.scan"
 "$bin" scan -root "$root" > "$scan_file"
 head_sha=$(git rev-parse HEAD)
@@ -207,11 +212,10 @@ git worktree add --detach "$base_tree" "$base_rev" >/dev/null
 base_scan="$work/base.scan"
 "$bin" scan -root "$base_tree" > "$base_scan" || true
 
-# Keep module downloads on the public Go proxy. The check allowlist
-# permits proxy.golang.org, sum.golang.org, and vuln.go.dev.
-export GOPROXY=https://proxy.golang.org
-export GOSUMDB=sum.golang.org
-export GOFLAGS=
+# The check may only reach proxy.golang.org, sum.golang.org, and vuln.go.dev, so
+# without a setting of your own there is no fallback to a direct download.
+export GOPROXY=${GOPROXY:-https://proxy.golang.org}
+export GOSUMDB=${GOSUMDB:-sum.golang.org}
 
 in_tree() {
   if [ "$2" = "." ]; then
@@ -239,8 +243,8 @@ use_module() {
   local tree=$1 mod=$2 vendor=$3
   GOWORK=$(gowork_for "$tree" "$mod")
   export GOWORK
-  if [ "$vendor" = "1" ] && [ "$GOWORK" = "off" ]; then
-    export GOFLAGS=-mod=vendor
+  if [ "$vendor" = "1" ] && [ "$GOWORK" = "off" ] && [[ "$GOFLAGS" != *-mod=* ]]; then
+    export GOFLAGS="$GOFLAGS -mod=vendor"
   fi
 }
 
