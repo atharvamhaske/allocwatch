@@ -359,44 +359,126 @@ benchmarks_after() {
   [ -z "$out" ] || echo "^(${out#|})\$"
 }
 
+# crashed_in names the benchmark that ended the program in the last round. go prints
+# FAIL at the end when it got through all of them, so then there is none.
+crashed_in() {
+  grep -aqx 'FAIL' "$work/round.out" || stopped_in
+}
+
+# try_again runs the benchmarks that failed on head once more, because a flaky one
+# is not worth an error. It returns what run_round does, and round.out and round.err
+# are then from this second try.
+try_again() {
+  local i=$1 seconds=$2 pattern=$3 names retried
+  intact "$bin"
+  names=$("$bin" failures "$procs" "$work/round.out" /dev/null "$(crashed_in)" "" | cut -f2 | cut -d/ -f1 | sort -u | tr '\n' ' ')
+  # shellcheck disable=SC2206 # benchmark names have no spaces or globs
+  retried=($names)
+  [ "${#retried[@]}" -eq 0 ] || pattern="^($(IFS='|' && echo "${retried[*]}"))\$"
+  echo "AllocWatch: ${imports[$i]}: ${names:-a benchmark }failed on head, so it runs once more"
+  run_round "$root" "${pkgs[$i]}" "${imports[$i]}" "$work/bin/$i.head" "$seconds" "$head_bench" \
+    -test.bench="$pattern" -test.count=1 -test.benchtime="$benchtime"
+}
+
+# note_failures writes down why the benchmarks that failed twice on head are not
+# compared. One that finished on base is broken, and the check cannot pass.
+note_failures() {
+  local import=$1 crash=$2 brc=$3 base_crash=$4 state name many finished="" failed="" absent=""
+  intact "$bin"
+  while IFS=$'\t' read -r state name; do
+    case "$state" in
+      finished) finished+=", $name" ;;
+      failed) failed+=", $name" ;;
+      absent) absent+=", $name" ;;
+    esac
+  done < <("$bin" failures "$procs" "$work/head.round" "$work/base.round" "$crash" "$base_crash")
+  if [ -z "$finished$failed$absent" ]; then
+    # A benchmark that calls os.Exit leaves no trace of its name.
+    if [ "$brc" -eq 0 ]; then finished=", a benchmark"; else absent=", a benchmark"; fi
+  fi
+  if [ -n "$finished" ]; then
+    broken=$((broken + 1))
+    note "$import" broken "$(first_names "$finished") failed twice on head and finished on base"
+  fi
+  if [ -n "$failed" ]; then
+    note "$import" bench "$(first_names "$failed") failed on base and on head, so only the others are compared"
+  fi
+  if [ -n "$absent" ] && [ "$brc" -eq 0 ]; then
+    note "$import" bench "$(first_names "$absent") failed twice on head and is not on base, so there is nothing to compare"
+  elif [ -n "$absent" ]; then
+    note "$import" bench "$(first_names "$absent") failed twice on head and did not finish on base, so there is nothing to compare"
+  fi
+}
+
+# first_names keeps a list that starts with ", " short.
+first_names() {
+  local all=() rest=""
+  IFS=',' read -r -a all <<<"${1#, }"
+  [ "${#all[@]}" -le 5 ] || rest=" and $((${#all[@]} - 5)) more"
+  all=("${all[@]:0:5}")
+  echo "$(IFS=',' && echo "${all[*]}")$rest"
+}
+
 # run_pair runs one round on head and one on base. It returns 1 when the
-# package should not get another round. When round 1 runs out of time, the
-# benchmarks it did not reach get one more try of the same length, so a slow or
-# hanging benchmark does not hide the ones after it.
+# package should not get another round. When round 1 runs out of time or a benchmark
+# ends the program, the benchmarks it did not reach get one more try of the same
+# length, so one bad benchmark does not hide the ones after it.
 run_pair() {
   local i=$1 round=$2 seconds=$3 pattern=${4:-.}
-  local import=${imports[$i]} pkg=${pkgs[$i]} hrc=0 brc=0 start=$SECONDS cuts=() rest
+  local import=${imports[$i]} pkg=${pkgs[$i]} hrc=0 brc=0 start=$SECONDS late="" crash="" base_crash="" cuts=() again=0 rest
   local args=(-test.bench="$pattern" -test.count=1 -test.benchtime="$benchtime")
   run_round "$root" "$pkg" "$import" "$work/bin/$i.head" $((seconds / 2)) "$head_bench" "${args[@]}" || hrc=$?
   if [ "$hrc" -eq 0 ] && [ "$round" -eq 1 ] && [ "$pattern" = . ] && ! grep -aq 'allocs/op' "$work/round.out"; then
     note "$import" bench "ran and gave no results (are its benchmarks all skipped?)"
     return 1
   fi
-  [ "$hrc" -ne 124 ] || cuts+=("$(stopped_in)")
-  if [ "${has_base[$i]}" = 0 ]; then
-    [ "$hrc" -eq 0 ] || note "$import" bench "is new, and its benchmarks did not finish"
+  if [ "$hrc" -eq 1 ] && [ "$round" -eq 1 ]; then
+    crash=$(crashed_in)
+    [ -z "$crash" ] || cuts+=("$crash")
+    hrc=0
+    try_again "$i" $((seconds / 2)) "$pattern" || hrc=$?
+    crash=""
+    [ "$hrc" -ne 1 ] || crash=$(crashed_in)
+    [ -z "$crash" ] || cuts+=("$crash")
+  fi
+  if [ "$hrc" -eq 124 ]; then
+    late=$(stopped_in)
+    late=${late:-a benchmark}
+    cuts+=("$late")
+  fi
+  cp "$work/round.out" "$work/head.round"
+  if [ "${has_base[$i]}" = 1 ]; then
+    run_round "$base_tree" "$pkg" "$import" "$work/bin/$i.base" $((seconds - (SECONDS - start))) "$base_bench" "${args[@]}" || brc=$?
+    cp "$work/round.out" "$work/base.round"
+  else
+    : > "$work/base.round"
+  fi
+  if [ "$brc" -eq 124 ]; then
+    late=${late:-$(stopped_in)}
+    cuts+=("$(stopped_in)")
+  elif [ "$brc" -eq 1 ]; then
+    base_crash=$(crashed_in)
+    cuts+=("$base_crash")
+  fi
+  cost[$i]=$((SECONDS - start + 1))
+  if [ "$round" -gt 1 ]; then
+    [ "$hrc" -ne 0 ] || [ "$brc" -ne 0 ] || return 0
+    echo "AllocWatch: $import: round $round did not finish, using the rounds before it"
     return 1
   fi
-  run_round "$base_tree" "$pkg" "$import" "$work/bin/$i.base" $((seconds - (SECONDS - start))) "$base_bench" "${args[@]}" || brc=$?
-  [ "$brc" -ne 124 ] || cuts+=("$(stopped_in)")
-  cost[$i]=$((SECONDS - start + 1))
-  [ "$hrc" -ne 0 ] || [ "$brc" -ne 0 ] || return 0
-  if [ "$round" -gt 1 ]; then
-    echo "AllocWatch: $import: round $round did not finish, using the rounds before it"
-  elif [ "$hrc" -eq 1 ] && [ "$brc" -ne 1 ]; then
-    broken=$((broken + 1))
-    note "$import" broken "a benchmark fails on head and not on base"
-  elif [ "$hrc" -eq 1 ]; then
-    note "$import" bench "a benchmark fails on base and on head, so only the others are compared"
+  if [ "$hrc" -eq 1 ]; then
+    note_failures "$import" "$crash" "$brc" "$base_crash"
   elif [ "$brc" -eq 1 ]; then
     note "$import" bench "a benchmark fails on base, so only the others are compared"
-  else
-    note "$import" bench "ran out of time after ${seconds}s in ${cuts[0]:-a benchmark}, so only benchmarks that finished on both sides are compared (raise ALLOCWATCH_BUDGET or lower ALLOCWATCH_BENCHTIME)"
-    [ "$pattern" = . ] || return 1
-    rest=$(benchmarks_after "$work/bin/$i.head" "$(in_tree "$root" "$pkg")" "${cuts[@]}")
-    [ -z "$rest" ] || run_pair "$i" "$round" "$seconds" "$rest" || true
   fi
-  return 1
+  if [ "$hrc" -eq 124 ] || [ "$brc" -eq 124 ]; then
+    note "$import" bench "ran out of time after ${seconds}s in ${late:-a benchmark}, so only benchmarks that finished on both sides are compared (raise ALLOCWATCH_BUDGET or lower ALLOCWATCH_BENCHTIME)"
+  fi
+  if [ "$pattern" = . ] && [ "${#cuts[@]}" -gt 0 ]; then
+    rest=$(benchmarks_after "$work/bin/$i.head" "$(in_tree "$root" "$pkg")" "${cuts[@]}")
+    [ -z "$rest" ] || run_pair "$i" "$round" "$seconds" "$rest" || again=1
+  fi
+  [ "$hrc" -eq 0 ] && [ "$brc" -eq 0 ] && [ "$again" -eq 0 ] && [ "${has_base[$i]}" = 1 ]
 }
 
 # run_leak counts leftover goroutines in one tree. It sets leak_delta and

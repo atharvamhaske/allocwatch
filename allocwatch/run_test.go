@@ -194,12 +194,42 @@ func TestRunWithFailingBenchmark(t *testing.T) {
 	fatal := testOf(`func BenchmarkB(b *testing.B) { b.Fatal("want 2 got 1") }`)
 	t.Run("on head", func(t *testing.T) {
 		runCheck(t, base, map[string]string{"b/work_test.go": fatal}).
-			want(t, 2, nil, "a benchmark fails on head and not on base", "want 2 got 1")
+			want(t, 2, nil, "example.com/app/b: BenchmarkB failed twice on head and finished on base", "want 2 got 1")
 	})
 	t.Run("on both", func(t *testing.T) {
 		both := map[string]string{"go.mod": goMod, "a/work.go": lean, "a/work_test.go": benchDo, "b/work_test.go": fatal}
 		runCheck(t, both, map[string]string{"a/work.go": heavy}).
-			want(t, 1, []string{"example.com/app/a BenchmarkDo"}, "a benchmark fails on base and on head")
+			want(t, 1, []string{"example.com/app/a BenchmarkDo"}, "BenchmarkB failed on base and on head")
+	})
+	t.Run("new", func(t *testing.T) {
+		runCheck(t, base, map[string]string{"a/work.go": heavy, "a/new_test.go": strings.ReplaceAll(fatal, "BenchmarkB", "BenchmarkNew")}).
+			want(t, 1, []string{"example.com/app/a BenchmarkDo"}, "BenchmarkNew failed twice on head and is not on base")
+	})
+	t.Run("new in a new package", func(t *testing.T) {
+		runCheck(t, base, map[string]string{"c/work_test.go": fatal}).
+			want(t, 0, nil, "example.com/app/c: BenchmarkB failed twice on head and is not on base")
+	})
+	t.Run("new next to an old one", func(t *testing.T) {
+		sub := func(more string) map[string]string {
+			return map[string]string{"go.mod": goMod, "work_test.go": testOf("func BenchmarkB(b *testing.B) {\n\tb.Run(\"old\", func(b *testing.B) {})\n" + more + "}")}
+		}
+		runCheck(t, sub(""), sub("\tb.Run(\"new\", func(b *testing.B) { b.Fatal(\"no\") })\n")).
+			want(t, 0, nil, "BenchmarkB/new failed twice on head and is not on base")
+	})
+	t.Run("once", func(t *testing.T) {
+		mark := filepath.Join(t.TempDir(), "mark")
+		flaky := testOf("func BenchmarkB(b *testing.B) {\n\tif _, err := os.Stat(\""+mark+"\"); err != nil {\n\t\tos.WriteFile(\""+mark+"\", nil, 0o600)\n\t\tpanic(\"flaky\")\n\t}\n}", "os")
+		runCheck(t, base, map[string]string{"b/work_test.go": flaky, "b/work.go": heavy, "b/z_test.go": benchDo}).
+			want(t, 0, nil, "example.com/app/b: BenchmarkB failed on head, so it runs once more", "No allocation or goroutine regression.", "BenchmarkDo")
+	})
+	t.Run("crash before a regression", func(t *testing.T) {
+		both := map[string]string{"go.mod": goMod, "work.go": lean, "a_test.go": strings.ReplaceAll(testOf(`func BenchmarkB(b *testing.B) { panic("no") }`), "BenchmarkB", "BenchmarkA"), "work_test.go": benchDo}
+		runCheck(t, both, map[string]string{"work.go": heavy}).
+			want(t, 1, []string{"example.com/app BenchmarkDo"}, "BenchmarkA failed on base and on head")
+	})
+	t.Run("exits", func(t *testing.T) {
+		runCheck(t, base, map[string]string{"b/work_test.go": testOf("func BenchmarkB(b *testing.B) { os.Exit(3) }", "os")}).
+			want(t, 2, nil, "a benchmark failed twice on head and finished on base")
 	})
 }
 

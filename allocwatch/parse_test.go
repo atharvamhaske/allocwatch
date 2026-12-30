@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -135,5 +136,20 @@ func TestParseBenchmarksThatPrint(t *testing.T) {
 			runs[0].Samples[0].Allocs != 3 || runs[0].Samples[0].Bytes != 512 || runs[0].Samples[0].Iterations < 500 {
 			t.Errorf("%s: got %+v", name, runs)
 		}
+	}
+}
+
+func TestFailures(t *testing.T) {
+	head := "BenchmarkOk-4   \t 10\t 5 ns/op\t 0 B/op\t 0 allocs/op\n" +
+		"BenchmarkA/x-4 \t--- FAIL: BenchmarkA/x-4\n    a_test.go:9: no\n--- FAIL: BenchmarkA\n--- FAIL: BenchmarkNew\n--- FAIL: BenchmarkSize-1024-4\n--- FAIL: BenchmarkBoth\n"
+	base := "pkg: example.com/app\nBenchmarkA/x-4   \t 10\t 5 ns/op\t 0 B/op\t 0 allocs/op\n" +
+		"BenchmarkSize-1024-4   \t 10\t 5 ns/op\t 0 B/op\t 0 allocs/op\nBenchmarkCrash/y-4 \t 10\t 5 ns/op\t 0 B/op\t 0 allocs/op\n--- FAIL: BenchmarkBoth-4\n"
+	got, err := failures([]byte(head), []byte(base), "BenchmarkCrash", "BenchmarkNever", 4)
+	want := []Failure{{"BenchmarkA/x", "finished"}, {"BenchmarkNew", "absent"}, {"BenchmarkSize-1024", "finished"}, {"BenchmarkBoth", "failed"}, {"BenchmarkCrash", "finished"}}
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("got %v, %v, want %v", got, err, want)
+	}
+	if got, _ := failures(nil, []byte(base), "BenchmarkCrash", "BenchmarkCrash", 4); len(got) != 1 || got[0].Base != "failed" {
+		t.Errorf("it crashed on both sides: %v", got)
 	}
 }

@@ -2,9 +2,11 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -37,6 +39,58 @@ var resultPart = regexp.MustCompile(`(?:^|\D)(\d+\s+[\d.]+ ns/op\s.*)$`)
 // namePart finds the name go test prints before it runs a benchmark. The tab
 // tells it apart from text of the benchmark that starts with the same word.
 var namePart = regexp.MustCompile(`^(Benchmark\S*) *\t`)
+
+var failPart = regexp.MustCompile(`--- FAIL: (Benchmark\S*)`)
+
+// Failure is a benchmark that failed on head, and what base says about it.
+type Failure struct {
+	Name string
+	Base string // finished, failed, or absent
+}
+
+// failures lists the benchmarks that failed in the head output. headCrash and
+// baseCrash are the top level benchmarks that ended the program, or empty. go prints
+// no FAIL line for those.
+// go also marks the parents of a failed benchmark as failed. Those are left out.
+func failures(head, base []byte, headCrash, baseCrash string, procs int) ([]Failure, error) {
+	onHead, onBase := failedNames(head, procs), failedNames(base, procs)
+	if headCrash != "" {
+		onHead = append(onHead, headCrash)
+	}
+	if baseCrash != "" {
+		onBase = append(onBase, baseCrash)
+	}
+	runs, err := ParseBenchOutput(io.MultiReader(strings.NewReader("pkg: base\n"), bytes.NewReader(base)), procs)
+	if err != nil {
+		return nil, err
+	}
+	covers := func(name string) func(string) bool {
+		return func(other string) bool { return other == name || strings.HasPrefix(other, name+"/") }
+	}
+	var out []Failure
+	for _, name := range onHead {
+		row := Failure{Name: name, Base: "absent"}
+		if slices.ContainsFunc(onBase, covers(name)) {
+			row.Base = "failed"
+		} else if slices.ContainsFunc(runs, func(r BenchRun) bool { return covers(name)(r.Name) }) {
+			row.Base = "finished"
+		}
+		out = append(out, row)
+	}
+	return out, nil
+}
+
+func failedNames(out []byte, procs int) []string {
+	var all []string
+	for _, m := range failPart.FindAllSubmatch(out, -1) {
+		if name := stripProcs(string(m[1]), procs); !slices.Contains(all, name) {
+			all = append(all, name)
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(all), func(name string) bool {
+		return slices.ContainsFunc(all, func(other string) bool { return strings.HasPrefix(other, name+"/") })
+	})
+}
 
 // ParseBenchOutput reads `go test -bench -benchmem` text. procs is the
 // GOMAXPROCS the benchmarks ran with, which go test adds to every name.

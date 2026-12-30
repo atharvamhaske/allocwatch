@@ -18,7 +18,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: allocwatch <scan|probe|sites|limit|noisy|analyze|report|upload> ...")
+		fmt.Fprintln(os.Stderr, "usage: allocwatch <scan|probe|sites|failures|limit|noisy|analyze|report|upload> ...")
 		os.Exit(2)
 	}
 	build.Default.BuildTags = tagsFrom(os.Getenv("GOFLAGS"))
@@ -30,6 +30,8 @@ func main() {
 		err = cmdProbe(os.Args[2:])
 	case "sites":
 		err = cmdSites(os.Args[2:])
+	case "failures":
+		err = cmdFailures(os.Args[2:])
 	case "analyze":
 		err = cmdAnalyze(os.Args[2:])
 	case "noisy":
@@ -145,6 +147,31 @@ func cmdProbe(args []string) error {
 	}
 	fmt.Println("ok")
 	return nil
+}
+
+// cmdFailures prints the benchmarks that failed on head, one per line: what base
+// says about it, a tab, and the name.
+func cmdFailures(args []string) error {
+	if len(args) != 5 {
+		return fmt.Errorf("usage: allocwatch failures <procs> <head output> <base output> <crashed on head> <crashed on base>")
+	}
+	procs, err := strconv.Atoi(args[0])
+	if err != nil {
+		return fmt.Errorf("failures: bad number of procs %q", args[0])
+	}
+	head, err := os.ReadFile(args[1])
+	if err != nil {
+		return err
+	}
+	base, err := os.ReadFile(args[2])
+	if err != nil {
+		return err
+	}
+	rows, err := failures(head, base, args[3], args[4], procs)
+	for _, r := range rows {
+		fmt.Printf("%s\t%s\n", r.Base, r.Name)
+	}
+	return err
 }
 
 // cmdSites prints how many goroutines a probe found, a tab, and where they start.
