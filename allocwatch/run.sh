@@ -185,7 +185,12 @@ export GOFLAGS
 
 scan_file="$work/head.scan"
 "$bin" scan -root "$root" > "$scan_file"
+# Checks tests the merge of a pull request into base. The report names the commit
+# that was pushed, because the merge exists nowhere else.
 head_sha=$(git rev-parse HEAD)
+if [ "$(git rev-parse -q --verify 'HEAD^1' || true)" = "$base_rev" ]; then
+  head_sha=$(git rev-parse -q --verify 'HEAD^2' || echo "$head_sha")
+fi
 go_version=$(cd "$work" && GOWORK=off go env GOVERSION)
 workspace=""
 if [ -f "$root/go.work" ]; then

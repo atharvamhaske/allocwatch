@@ -240,7 +240,12 @@ func gitCommit(t *testing.T, root, msg string) {
 
 func gitHEAD(t *testing.T, root string) string {
 	t.Helper()
-	cmd := exec.Command("git", "rev-parse", "HEAD")
+	return gitRev(t, root, "HEAD")
+}
+
+func gitRev(t *testing.T, root, rev string) string {
+	t.Helper()
+	cmd := exec.Command("git", "rev-parse", rev)
 	cmd.Dir = root
 	out, err := cmd.Output()
 	if err != nil {

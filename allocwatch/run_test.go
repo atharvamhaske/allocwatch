@@ -314,3 +314,39 @@ func TestLimitStopsTheWholeProcessGroup(t *testing.T) {
 		t.Error("a child process outlived the limit")
 	}
 }
+
+func TestRunOnAMergeCommit(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs the whole check")
+	}
+	t.Parallel()
+	root, tool := t.TempDir(), t.TempDir()
+	copyCheck(t, tool)
+	gitInit(t, root)
+	writeFiles(t, root, map[string]string{"README": "x"})
+	gitCommit(t, root, "old")
+	runGit(t, root, "checkout", "-b", "change")
+	writeFiles(t, root, map[string]string{"change": "x"})
+	gitCommit(t, root, "change")
+	pushed := gitHEAD(t, root)
+	runGit(t, root, "checkout", "-b", "target", "HEAD^")
+	writeFiles(t, root, map[string]string{"other": "x"})
+	gitCommit(t, root, "base")
+	base := gitHEAD(t, root)
+	runGit(t, root, "merge", "--no-ff", "-m", "merge", "change")
+	merge := gitHEAD(t, root)
+	for _, c := range []struct{ name, base, want string }{
+		{"into base", base, pushed},
+		{"with another base", gitRev(t, root, "HEAD^1^"), merge},
+	} {
+		out := t.TempDir()
+		cmd := exec.Command("bash", filepath.Join(tool, "allocwatch", "run.sh"))
+		cmd.Dir = root
+		cmd.Env = append(os.Environ(), "CHAINGUARD_BASE_REVISION="+c.base, "TMPDIR="+t.TempDir(), "ALLOCWATCH_OUT="+out)
+		log, err := cmd.CombinedOutput()
+		raw, readErr := os.ReadFile(filepath.Join(out, "report.json"))
+		if err != nil || readErr != nil || !strings.Contains(string(raw), `"headSha": "`+c.want+`"`) {
+			t.Errorf("%s: want head %s: %v\n%s\n%s", c.name, c.want, err, log, raw)
+		}
+	}
+}
