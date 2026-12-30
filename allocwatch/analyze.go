@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -145,7 +146,7 @@ func RunAnalysis(cfg AnalyzeConfig) (AnalyzeResult, error) {
 	}
 	if cfg.Tidy {
 		list = append(list, analyzer{name: "tidy", run: func(root string, m Module) ([]Finding, error) {
-			return runTidy(root, m, cfg.Work, deadline)
+			return runTidy(root, m, deadline)
 		}})
 	}
 	if cfg.Race {
@@ -290,10 +291,9 @@ func (t *toolset) ensure(name, pkg, version string, deadline time.Time) (string,
 	ctx, cancel := context.WithTimeout(context.Background(), minDuration(remain, 3*time.Minute))
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "go", "install", pkg)
-	cmd.Env = append(os.Environ(),
-		"GOBIN="+t.dir,
-		"GOTOOLCHAIN=local",
-	)
+	stopWholeGroup(cmd)
+	// The flags and the workspace of the repository do not apply to a tool.
+	cmd.Env = append(os.Environ(), "GOBIN="+t.dir, "GOTOOLCHAIN=local", "GOFLAGS=", "GOWORK=off")
 	var errBuf bytes.Buffer
 	cmd.Stdout = io.Discard
 	cmd.Stderr = &errBuf
@@ -346,7 +346,7 @@ func toolHasVersion(bin, version string) bool {
 func runVet(root string, m Module, deadline time.Time) ([]Finding, error) {
 	raw, err := runModuleTool(root, m, deadline, append([]string{"go", "vet"}, m.patterns()...)...)
 	rows := parseVetOutput(root, m.Dir, raw)
-	if err == nil {
+	if err == nil || nothingToCheck(raw) {
 		return rows, nil
 	}
 	if !exited(err) || len(rows) == 0 {
@@ -380,6 +380,9 @@ func runStaticcheck(bin, root string, m Module, deadline time.Time) ([]Finding, 
 func runGovulncheck(bin, root string, m Module, deadline time.Time) ([]Finding, error) {
 	raw, err := runModuleTool(root, m, deadline, append([]string{bin, "-format", "json"}, m.patterns()...)...)
 	rows, parseErr := parseGovulncheckJSON(root, m.Dir, raw)
+	if nothingToCheck(raw) {
+		return nil, nil
+	}
 	if err = firstError(err, parseErr); err == nil || !exited(err) {
 		return rows, err
 	}
@@ -398,31 +401,39 @@ func runGovulncheck(bin, root string, m Module, deadline time.Time) ([]Finding, 
 	return rows, err
 }
 
-func runTidy(root string, m Module, work string, deadline time.Time) ([]Finding, error) {
-	// A fresh copy each time, so base never sees a file that only head has.
-	dst, err := os.MkdirTemp(work, "tidy-")
+// nothingToCheck reads the messages for a module without any package.
+func nothingToCheck(raw []byte) bool {
+	for _, msg := range []string{"\nno packages to vet", "\nno packages to test", "govulncheck: no packages matched the provided patterns"} {
+		if bytes.Contains(append([]byte("\n"), raw...), []byte(msg)) {
+			return true
+		}
+	}
+	return false
+}
+
+// runTidy asks go what it would change. It writes nothing, and it runs in place,
+// so a replace with a relative path still points somewhere.
+func runTidy(root string, m Module, deadline time.Time) ([]Finding, error) {
+	var stdout, stderr limitedBuffer
+	env := []string{"GOWORK=off", "GOFLAGS=" + withoutMod(os.Getenv("GOFLAGS"))}
+	err := runTool(moduleAbs(root, m.Dir), deadline, env, &stdout, &stderr, "go", "mod", "tidy", "-diff")
+	if rows := parseTidyDiff(m.Dir, stdout.Bytes()); len(rows) > 0 && exited(err) {
+		return rows, nil
+	}
+	if bytes.Contains(stderr.Bytes(), []byte("not defined: -diff")) {
+		return nil, errors.New("it needs Go 1.23 or newer")
+	}
 	if err != nil {
-		return nil, err
+		return nil, toolError(stderr.Bytes(), err)
 	}
-	defer os.RemoveAll(dst)
-	if err := copyModule(moduleAbs(root, m.Dir), dst); err != nil {
-		return nil, err
-	}
-	beforeMod, _ := os.ReadFile(filepath.Join(dst, "go.mod"))
-	beforeSum, _ := os.ReadFile(filepath.Join(dst, "go.sum"))
-	if _, err := runInDir(dst, m.Vendor, deadline, "go", "mod", "tidy"); err != nil {
-		return nil, err
-	}
-	afterMod, _ := os.ReadFile(filepath.Join(dst, "go.mod"))
-	afterSum, _ := os.ReadFile(filepath.Join(dst, "go.sum"))
-	return parseTidyDiff(m.Dir, tidyDiff(beforeMod, afterMod, beforeSum, afterSum)), nil
+	return nil, nil
 }
 
 func runRace(root string, m Module, deadline time.Time) ([]Finding, error) {
 	raw, err := runModuleToolEnv(root, m, deadline, []string{"CGO_ENABLED=1"},
 		append([]string{"go", "test", "-race", "-vet=off", "-count=1", "-timeout", "3m"}, m.patterns()...)...)
 	rows := parseRaceOutput(root, m.Dir, m.Path, raw)
-	if err == nil || errors.Is(err, errBudget) {
+	if err == nil || errors.Is(err, errBudget) || nothingToCheck(raw) {
 		return rows, err
 	}
 	if len(rows) == 0 {
@@ -459,6 +470,9 @@ func toolError(raw []byte, err error) error {
 	}
 	for _, line := range strings.Split(string(raw), "\n") {
 		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "go: downloading ") || strings.HasPrefix(line, "go: finding ") {
+			continue
+		}
 		if line != "" && line[0] != '#' && line[0] != '{' {
 			return errors.New(clipText(line, 200))
 		}
@@ -480,60 +494,75 @@ func runModuleTool(root string, m Module, deadline time.Time, args ...string) ([
 }
 
 func runModuleToolEnv(root string, m Module, deadline time.Time, extraEnv []string, args ...string) ([]byte, error) {
-	dir := moduleAbs(root, m.Dir)
-	return runInDirEnv(dir, m.Vendor, deadline, extraEnv, args...)
+	var buf limitedBuffer
+	err := runTool(moduleAbs(root, m.Dir), deadline, append(moduleEnv(root, m), extraEnv...), &buf, &buf, args...)
+	return buf.Bytes(), err
 }
 
-func runInDir(dir string, vendor bool, deadline time.Time, args ...string) ([]byte, error) {
-	return runInDirEnv(dir, vendor, deadline, nil, args...)
+// moduleEnv makes a tool see a module the way go does in the repository: inside
+// go.work when that lists it, and with its vendor folder when it does not.
+func moduleEnv(root string, m Module) []string {
+	work := goWorkFor(root, moduleAbs(root, m.Dir))
+	flags := os.Getenv("GOFLAGS")
+	if work == "off" && m.Vendor && !strings.Contains(flags, "-mod=") {
+		flags = strings.TrimSpace(flags + " -mod=vendor")
+	}
+	return []string{"GOWORK=" + work, "GOFLAGS=" + flags}
 }
 
-func runInDirEnv(dir string, vendor bool, deadline time.Time, extraEnv []string, args ...string) ([]byte, error) {
+func withoutMod(flags string) string {
+	var out []string
+	for _, f := range strings.Fields(flags) {
+		if !strings.HasPrefix(strings.TrimLeft(f, "-"), "mod=") {
+			out = append(out, f)
+		}
+	}
+	return strings.Join(out, " ")
+}
+
+func runTool(dir string, deadline time.Time, env []string, stdout, stderr io.Writer, args ...string) error {
 	if len(args) == 0 {
-		return nil, fmt.Errorf("missing command")
+		return fmt.Errorf("missing command")
 	}
 	if !safeAbsDir(dir) {
-		return nil, fmt.Errorf("refusing to run in an unsafe directory")
+		return fmt.Errorf("refusing to run in an unsafe directory")
 	}
 	remain := time.Until(deadline)
 	if remain <= 0 {
-		return nil, errBudget
+		return errBudget
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), remain)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+	stopWholeGroup(cmd)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), extraEnv...)
-	cmd.Env = append(cmd.Env, "GOTOOLCHAIN=local")
-	if vendor {
-		cmd.Env = append(cmd.Env, "GOFLAGS=-mod=vendor")
-	}
-	var buf limitedBuffer
-	buf.limit = maxToolOutput
-	cmd.Stdout = &buf
-	cmd.Stderr = &buf
+	cmd.Env = append(append(os.Environ(), env...), "GOTOOLCHAIN=local")
+	cmd.Stdout, cmd.Stderr = stdout, stderr
 	err := cmd.Run()
 	if ctx.Err() == context.DeadlineExceeded {
-		return buf.Bytes(), errBudget
+		return errBudget
 	}
-	return buf.Bytes(), err
+	return err
 }
 
+// stopWholeGroup makes the timeout of a command reach its children too. go test
+// starts test binaries, and one that holds the output open would otherwise keep
+// the check waiting after go itself is gone.
+func stopWholeGroup(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = 5 * time.Second
+}
+
+// limitedBuffer keeps the first maxToolOutput bytes and drops the rest.
 type limitedBuffer struct {
-	buf   bytes.Buffer
-	limit int
+	buf bytes.Buffer
 }
 
 func (b *limitedBuffer) Write(p []byte) (int, error) {
-	if b.buf.Len() >= b.limit {
-		return len(p), nil
-	}
-	remain := b.limit - b.buf.Len()
-	if len(p) > remain {
-		_, _ = b.buf.Write(p[:remain])
-		return len(p), nil
-	}
-	return b.buf.Write(p)
+	room := max(0, maxToolOutput-b.buf.Len())
+	_, _ = b.buf.Write(p[:min(room, len(p))])
+	return len(p), nil
 }
 
 func (b *limitedBuffer) Bytes() []byte { return b.buf.Bytes() }
@@ -574,88 +603,6 @@ func looksLikeNetwork(s string) bool {
 		}
 	}
 	return false
-}
-
-func tidyDiff(beforeMod, afterMod, beforeSum, afterSum []byte) string {
-	var b strings.Builder
-	if !bytes.Equal(bytes.TrimSpace(beforeMod), bytes.TrimSpace(afterMod)) {
-		b.WriteString("go.mod changed\n")
-		b.Write(afterMod)
-		b.WriteByte('\n')
-	}
-	if !bytes.Equal(bytes.TrimSpace(beforeSum), bytes.TrimSpace(afterSum)) {
-		b.WriteString("go.sum changed\n")
-		b.Write(afterSum)
-	}
-	return b.String()
-}
-
-func copyModule(src, dst string) error {
-	src, err := filepath.Abs(src)
-	if err != nil {
-		return err
-	}
-	return filepath.WalkDir(src, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(src, path)
-		if err != nil {
-			return err
-		}
-		if rel == "." {
-			return os.MkdirAll(dst, 0o755)
-		}
-		name := d.Name()
-		if d.IsDir() {
-			if skipDir(name) || name == "vendor" {
-				return filepath.SkipDir
-			}
-			// Nested modules are tidied on their own.
-			if fileExists(filepath.Join(path, "go.mod")) {
-				return filepath.SkipDir
-			}
-			return os.MkdirAll(filepath.Join(dst, rel), 0o755)
-		}
-		if d.Type()&os.ModeSymlink != 0 {
-			return nil
-		}
-		if !d.Type().IsRegular() {
-			return nil
-		}
-		in, err := os.Open(path)
-		if err != nil {
-			return err
-		}
-		defer in.Close()
-		outPath := filepath.Join(dst, rel)
-		if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
-			return err
-		}
-		out, err := os.OpenFile(outPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
-		if err != nil {
-			return err
-		}
-		_, copyErr := io.Copy(out, io.LimitReader(in, 32<<20))
-		closeErr := out.Close()
-		if copyErr != nil {
-			return copyErr
-		}
-		return closeErr
-	})
-}
-
-func uniqueStrings(in []string) []string {
-	seen := map[string]bool{}
-	var out []string
-	for _, s := range in {
-		if s == "" || seen[s] {
-			continue
-		}
-		seen[s] = true
-		out = append(out, s)
-	}
-	return out
 }
 
 func minDuration(a, b time.Duration) time.Duration {

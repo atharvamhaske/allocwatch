@@ -61,7 +61,7 @@ func TestParseGovulncheckKeepsReachableOnly(t *testing.T) {
 }
 
 func TestParseTidyAndRace(t *testing.T) {
-	tidy := parseTidyDiff("demo", "go.mod changed\nmodule demo\n")
+	tidy := parseTidyDiff("demo", []byte("diff current/go.mod tidy/go.mod\n--- current/go.mod\n+++ tidy/go.mod\n"))
 	if len(tidy) != 1 || tidy[0].Analyzer != "tidy" || tidy[0].File != "demo/go.mod" {
 		t.Fatalf("tidy %+v", tidy)
 	}
@@ -168,8 +168,8 @@ func TestVulnerabilityIsMatchedByID(t *testing.T) {
 }
 
 func TestTidyFindingIsOnePerModule(t *testing.T) {
-	base := parseTidyDiff("demo", "go.mod changed\nmodule demo\n")
-	head := parseTidyDiff("demo", "go.mod changed\nmodule demo\nrequire example.com/more v1.0.0\n")
+	base := parseTidyDiff("demo", []byte("diff current/go.mod tidy/go.mod\n--- current/go.mod\n+++ tidy/go.mod\n"))
+	head := parseTidyDiff("demo", []byte("diff current/go.mod tidy/go.mod\n--- current/go.mod\n+++ tidy/go.mod\n+require example.com/more v1.0.0\n"))
 	if got := DiffFindings(base, head); len(newFindings(got)) != 0 {
 		t.Fatalf("a module that was untidy on base must not fail: %+v", got)
 	}
@@ -247,6 +247,17 @@ func TestGovulncheckHasOneRowForEachVulnerability(t *testing.T) {
 	}
 	if want := "GO-2: known vulnerability (reaches golang.org/x/net/html.Render)"; rows[1].Message != want {
 		t.Errorf("got %q, want %q", rows[1].Message, want)
+	}
+}
+
+func TestTidyDiffNamesTheFile(t *testing.T) {
+	// go.sum lines have /go.mod in them.
+	rows := parseTidyDiff("demo", []byte("diff current/go.sum tidy/go.sum\n--- current/go.sum\n+++ tidy/go.sum\n-golang.org/x/text v0.3.5/go.mod h1:x\n"))
+	if len(rows) != 1 || rows[0].File != "demo/go.sum" {
+		t.Errorf("got %+v", rows)
+	}
+	if rows := parseTidyDiff(".", nil); len(rows) != 0 {
+		t.Errorf("no diff is tidy: %+v", rows)
 	}
 }
 

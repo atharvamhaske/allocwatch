@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -142,15 +143,25 @@ func goWorkFor(root, pkgDir string) string {
 	if err != nil {
 		return work
 	}
+	if known, ok := workFor.Load(modDir); ok {
+		return known.(string)
+	}
+	found := work
+	defer func() { workFor.Store(modDir, found) }()
 	cmd := exec.Command("go", "list", "-m", "-f", "{{.Dir}}")
 	cmd.Dir = filepath.Dir(work)
 	cmd.Env = append(os.Environ(), "GOWORK="+work)
 	text, err := cmd.Output()
 	if err != nil || slices.Contains(strings.Split(strings.TrimSpace(string(text)), "\n"), modDir) {
-		return work
+		return found
 	}
-	return "off"
+	found = "off"
+	return found
 }
+
+// workFor remembers the answer for each module directory, because go list takes
+// a while and every analyzer asks again.
+var workFor sync.Map
 
 // allocSites subtracts base from head with go tool pprof, which ships with Go.
 // Any failure means the report has no site list, never a failed check.

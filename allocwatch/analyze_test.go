@@ -279,3 +279,114 @@ func TestSkipNotesNameTheModule(t *testing.T) {
 		t.Errorf("many modules: %q", got)
 	}
 }
+
+func TestModuleWithoutPackagesIsClean(t *testing.T) {
+	root := t.TempDir()
+	writeMiniModule(t, root, "package demo\n")
+	writeFile(t, filepath.Join(root, "assets", "go.mod"), "module example.com/assets\n\ngo 1.22\n")
+	res, err := RunAnalysis(AnalyzeConfig{Root: root, Work: t.TempDir(), Vet: true, Staticcheck: true, Govuln: true, Tidy: true, Race: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(notesOf(res), "assets") || strings.Contains(notesOf(res), "matched no packages") {
+		t.Errorf("an empty module is not a problem: %q", res.Skipped)
+	}
+	// go can also find nothing in a module that has files.
+	for _, raw := range []string{
+		"go: warning: \"./...\" matched no packages\nno packages to vet\n",
+		"go: warning: \"./...\" matched no packages\nno packages to test\n",
+		"govulncheck: no packages matched the provided patterns\n",
+	} {
+		if !nothingToCheck([]byte(raw)) {
+			t.Errorf("%q is a clean result", raw)
+		}
+	}
+	if nothingToCheck([]byte("# example.com/x\n./a.go:1:1: undefined: y\n")) {
+		t.Error("a compile error is not a clean result")
+	}
+}
+
+func TestTidyFollowsARelativeReplace(t *testing.T) {
+	base, head := t.TempDir(), t.TempDir()
+	for _, root := range []string{base, head} {
+		writeFile(t, filepath.Join(root, "lib", "go.mod"), "module example.com/lib\n\ngo 1.22\n")
+		writeFile(t, filepath.Join(root, "lib", "lib.go"), "package lib\n")
+		writeFile(t, filepath.Join(root, "app", "go.mod"), "module example.com/app\n\ngo 1.22\n\nrequire example.com/lib v0.0.0\n\nreplace example.com/lib => ../lib\n")
+		writeFile(t, filepath.Join(root, "app", "app.go"), "package app\n\nimport _ \"example.com/lib\"\n")
+	}
+	tidy := func() AnalyzeResult {
+		res, err := RunAnalysis(AnalyzeConfig{Root: head, BaseRoot: base, Work: t.TempDir(), Tidy: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(notesOf(res), "tidy") {
+			t.Errorf("tidy did not run: %q", res.Skipped)
+		}
+		return res
+	}
+	if res := tidy(); len(res.Findings) != 0 {
+		t.Errorf("both modules are tidy: %+v", res.Findings)
+	}
+	writeFile(t, filepath.Join(head, "app", "app.go"), "package app\n")
+	if got := newFindings(tidy().Findings); len(got) != 1 || got[0].File != "app/go.mod" {
+		t.Errorf("the requirement is not used any more: %+v", got)
+	}
+	if raw, err := os.ReadFile(filepath.Join(head, "app", "go.mod")); err != nil || !strings.Contains(string(raw), "require example.com/lib") {
+		t.Error("the check changed go.mod in the repository")
+	}
+}
+
+func TestAnalyzersUseTheWorkspaceAndVendor(t *testing.T) {
+	const uses = "package app\n\nimport (\n\t\"fmt\"\n\n\t\"example.com/lib\"\n)\n\nfunc F() { fmt.Printf(\"%d\", lib.Name) }\n"
+	files := map[string]string{
+		"go.work":                "go 1.22\n\nuse (\n\t./app\n\t./lib\n)\n",
+		"app/go.mod":             "module example.com/app\n\ngo 1.22\n",
+		"app/app.go":             uses,
+		"app/vendor/modules.txt": "",
+		"lib/go.mod":             "module example.com/lib\n\ngo 1.22\n",
+		"lib/lib.go":             "package lib\n\nvar Name = \"x\"\n",
+		// go.work does not list this one, so its vendor folder counts.
+		"tools/go.mod":                        "module example.com/tools\n\ngo 1.22\n\nrequire example.com/dep v1.0.0\n",
+		"tools/tools.go":                      strings.ReplaceAll(uses, "example.com/lib", "example.com/dep"),
+		"tools/vendor/modules.txt":            "# example.com/dep v1.0.0\n## explicit\nexample.com/dep\n",
+		"tools/vendor/example.com/dep/dep.go": "package lib\n\nvar Name = \"x\"\n",
+	}
+	root := t.TempDir()
+	writeFiles(t, root, files)
+	t.Setenv("GOFLAGS", "-tags=custom")
+	res, err := RunAnalysis(AnalyzeConfig{Root: root, Work: t.TempDir(), Vet: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var where []string
+	for _, f := range newFindings(res.Findings) {
+		where = append(where, f.File)
+	}
+	if strings.Join(where, " ") != "app/app.go tools/tools.go" || strings.Contains(notesOf(res), "Skipped: vet") {
+		t.Errorf("found %q, notes %q", where, res.Skipped)
+	}
+	if got := withoutMod("-tags=a -mod=vendor -race"); got != "-tags=a -race" {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestAnalyzerTimeoutStopsItsChildren(t *testing.T) {
+	root := t.TempDir()
+	mark := filepath.Join(t.TempDir(), "mark")
+	tool := filepath.Join(t.TempDir(), "tool")
+	writeFile(t, tool, "#!/bin/sh\n(sleep 3; touch "+mark+") &\nsleep 60\n")
+	if err := os.Chmod(tool, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if err := runTool(root, start.Add(300*time.Millisecond), nil, &limitedBuffer{}, &limitedBuffer{}, tool); !errors.Is(err, errBudget) {
+		t.Fatal(err)
+	}
+	if took := time.Since(start); took > 3*time.Second {
+		t.Errorf("the timeout took %s", took)
+	}
+	time.Sleep(3 * time.Second)
+	if fileExists(mark) {
+		t.Error("a child process outlived the timeout")
+	}
+}

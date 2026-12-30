@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -17,6 +18,8 @@ var (
 	raceHead  = regexp.MustCompile(`(?i)^WARNING: DATA RACE`)
 	framePath = regexp.MustCompile(`^\s*(.+\.go):(\d+)`)
 	raceSide  = regexp.MustCompile(`(?i)^(?:previous )?(?:atomic )?(?:read|write) at 0x`)
+	tidyMod   = regexp.MustCompile(`(?m)^--- current/go\.mod`)
+	tidySum   = regexp.MustCompile(`(?m)^--- current/go\.sum`)
 	raceWrap  = regexp.MustCompile(`\.(?:func|gowrap|deferwrap)\d.*$`)
 )
 
@@ -217,30 +220,26 @@ func vulnSite(root, module string, trace []vulnFrame) (string, int) {
 	return "", 0
 }
 
-func parseTidyDiff(module, diff string) []Finding {
-	diff = strings.TrimSpace(diff)
-	if diff == "" {
-		return nil
-	}
-	file := "go.mod"
-	if module != "" && module != "." {
-		file = module + "/go.mod"
-	}
-	msg := "go.mod or go.sum is not tidy"
-	if strings.Contains(diff, "go.sum") && !strings.Contains(diff, "go.mod") {
-		file = strings.Replace(file, "go.mod", "go.sum", 1)
-		msg = "go.sum is not tidy"
+// parseTidyDiff reads go mod tidy -diff, which has one part for each file.
+func parseTidyDiff(module string, diff []byte) []Finding {
+	name, msg := "go.mod", "go.mod or go.sum is not tidy"
+	if !tidyMod.Match(diff) {
+		if !tidySum.Match(diff) {
+			return nil
+		}
+		name, msg = "go.sum", "go.sum is not tidy"
 	}
 	return []Finding{{
-		File:     file,
+		File:     path.Join(module, name),
 		Line:     1,
 		Analyzer: "tidy",
 		Rule:     "mod-tidy",
 		Message:  msg,
 		URL:      "https://go.dev/ref/mod#go-mod-tidy",
 		// One key for the module, so a module that base left untidy never
-		// fails a pull request that changes its requirements.
-		Key: findingKey("tidy", "mod-tidy", module, ""),
+		// fails a pull request that changes its requirements. Base and head are
+		// compared module by module, so the key does not have to name it.
+		Key: findingKey("tidy", "mod-tidy", "", ""),
 	}}
 }
 
