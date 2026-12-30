@@ -34,7 +34,7 @@ func TestDecodeRealReports(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 			continue
 		}
-		regressed, leaked := doc.Counts()
+		regressed, leaked, _ := doc.Totals()
 		if doc.Schema != 1 {
 			t.Errorf("%s: schema %d, schema 1 reports must still decode", name, doc.Schema)
 		}
@@ -192,6 +192,27 @@ func TestDecodeRejectsRepeatedAndTooManyRows(t *testing.T) {
 	doc.Benchmarks = make([]Benchmark, maxRows+1)
 	if err := doc.Validate(); err == nil || !strings.Contains(err.Error(), "more than") {
 		t.Fatalf("too many rows: %v", err)
+	}
+}
+
+// The check sends up to 2,000 old findings next to every new one.
+func TestValidateTakesNewFindingsOnTopOfTheOldOnes(t *testing.T) {
+	doc, err := Decode(bytes.NewReader(load(t, "fail.json")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc.Schema = 2
+	doc.Findings = make([]Finding, 2100)
+	for i := range doc.Findings {
+		doc.Findings[i] = Finding{File: "a.go", Line: i + 1, Analyzer: "vet", Rule: "printf", Message: "m", Status: "existing"}
+	}
+	doc.Findings[0].Status = "new"
+	if err := doc.Validate(); err != nil {
+		t.Errorf("2,100 findings: %v", err)
+	}
+	doc.Findings = make([]Finding, maxFindings+1)
+	if err := doc.Validate(); err == nil || !strings.Contains(err.Error(), "more than") {
+		t.Errorf("too many findings: %v", err)
 	}
 }
 

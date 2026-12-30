@@ -30,7 +30,8 @@ const (
 	maxSites    = 20
 	maxHints    = 50
 	maxSteps    = 200
-	maxFindings = 2000
+	// The check caps old findings at 2,000 and sends every new one.
+	maxFindings = 5000
 	maxName     = 1024
 	maxText     = 8192
 	maxValue    = 1e18
@@ -194,14 +195,8 @@ func Decode(r io.Reader) (Document, error) {
 	return doc, doc.Validate()
 }
 
-// Counts returns how many benchmarks regressed, how many packages leaked, and
+// Totals returns how many benchmarks regressed, how many packages leaked, and
 // how many static analysis findings are new.
-func (d Document) Counts() (regressed, leaked int) {
-	regressed, leaked, _ = d.Totals()
-	return regressed, leaked
-}
-
-// Totals is Counts plus the number of new static analysis findings.
 func (d Document) Totals() (regressed, leaked, findings int) {
 	for _, b := range d.Benchmarks {
 		if b.Verdict == "regressed" {
