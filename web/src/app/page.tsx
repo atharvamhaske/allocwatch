@@ -433,7 +433,7 @@ const questions = [
   },
   {
     q: "Which hosts can the check reach?",
-    a: "proxy.golang.org, sum.golang.org, and vuln.go.dev. The report leaves the VM only if you run a server and allow its host.",
+    a: "proxy.golang.org, storage.googleapis.com, sum.golang.org, and vuln.go.dev, all on port 443. The report leaves the VM only if you run a server and allow its host.",
   },
 ];
 
