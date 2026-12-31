@@ -81,7 +81,7 @@ If an analyzer is missing or cannot run, the log prints a `Skipped:` line and th
 
 AllocWatch uses your own `GOPROXY` and `GOFLAGS` if you set them under `vars`. For benchmarks behind a build tag, set `GOFLAGS: -tags=integration`. The tags apply to every stage.
 
-The check may reach `proxy.golang.org`, `sum.golang.org`, and `vuln.go.dev`. The first two fetch modules and the pinned analyzers. `vuln.go.dev` is the Go vulnerability database that govulncheck reads. A module with a `vendor/` directory builds from it. A fully vendored repo still needs `vuln.go.dev` unless govulncheck is turned off.
+The check may reach four hosts, on port 443 only: `proxy.golang.org`, `storage.googleapis.com`, `sum.golang.org`, and `vuln.go.dev`. The first three fetch and verify modules and the pinned analyzers. Keep `storage.googleapis.com` when you copy the check: the module proxy redirects some downloads there, and without it a module that needs one of them is not measured or analyzed. `vuln.go.dev` is the Go vulnerability database that govulncheck reads. A module with a `vendor/` directory builds from it. A fully vendored repo still needs `vuln.go.dev` unless govulncheck is turned off.
 
 ### Caches
 
@@ -166,7 +166,7 @@ npx wrangler deploy --var BACKEND_ORIGIN:https://your-server.onrender.com
 
 ### Upload from Chainguard Checks
 
-The default config allows only the three Go hosts, so uploads stay off until you do all of this:
+The default config allows only the four hosts that Go needs, so uploads stay off until you do all of this:
 
 1. Serve AllocWatch over HTTPS on port 443, behind a proxy that ends TLS. The server itself speaks plain HTTP.
 2. Set `ALLOCWATCH_SERVER_URL` in `.chainguard/ci/allocwatch.yaml`.
@@ -215,10 +215,11 @@ checks:
     identity: allocwatch-upload
     network:
       egress:
-        - proxy.golang.org
-        - sum.golang.org
-        - vuln.go.dev
-        - allocwatch.example.com
+        - proxy.golang.org:443
+        - storage.googleapis.com:443
+        - sum.golang.org:443
+        - vuln.go.dev:443
+        - allocwatch.example.com:443
       policy: deny
 ```
 
