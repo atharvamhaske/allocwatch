@@ -66,8 +66,23 @@ func OpenSQLite(ctx context.Context, path string) (*SQLite, error) {
 	return s, nil
 }
 
-func (s *SQLite) Close() error                   { return s.db.Close() }
-func (s *SQLite) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
+func (s *SQLite) Close() error { return s.db.Close() }
+
+// Ping reads the tables that every page needs. Pinging the driver alone does not
+// touch the file, and neither does a query that finds its pages in memory.
+func (s *SQLite) Ping(ctx context.Context) error {
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, `PRAGMA shrink_memory`); err != nil {
+		return err
+	}
+	var repos, runs int64
+	return conn.QueryRowContext(ctx, `SELECT (SELECT COALESCE(MAX(id), 0) FROM repos),
+		(SELECT COALESCE(MAX(id), 0) FROM runs)`).Scan(&repos, &runs)
+}
 
 // migrateWhenFree waits for another process that opens the same new file. The
 // switch to WAL mode can report a busy database without waiting for busy_timeout.
