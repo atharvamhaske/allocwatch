@@ -29,7 +29,7 @@ const usage = `usage:
 
 ALLOCWATCH_ADDR, ALLOCWATCH_DB and ALLOCWATCH_STATIC set the same options.
 With ALLOCWATCH_REPO and ALLOCWATCH_REPO_TOKEN set, serve adds that repository
-with that token at start, for hosts that give no shell and no lasting disk.`
+with that token at start, for hosts that give no shell and no lasting disk`
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -67,6 +67,9 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 	dir := flags.String("static", env("ALLOCWATCH_STATIC", ""), "directory of the built web app")
 	if err := flags.Parse(args); err != nil {
 		return err
+	}
+	if flags.NArg() > 0 {
+		return unexpectedArg(flags.Arg(0))
 	}
 	log := slog.New(slog.NewTextHandler(stderr, nil))
 
@@ -151,6 +154,15 @@ func repo(ctx context.Context, args []string, stdout io.Writer) error {
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
+	// The flag package stops at the first name, so a flag after it would be
+	// dropped and the command would change the wrong database.
+	names := 1
+	if args[0] == "list" {
+		names = 0
+	}
+	if flags.NArg() > names {
+		return unexpectedArg(flags.Arg(names))
+	}
 	st, err := store.OpenSQLite(ctx, *db)
 	if err != nil {
 		return err
@@ -186,6 +198,10 @@ func repo(ctx context.Context, args []string, stdout io.Writer) error {
 		return printToken(stdout, name, token)
 	}
 	return errors.New(usage)
+}
+
+func unexpectedArg(arg string) error {
+	return fmt.Errorf("unexpected argument %q (flags go before the repository name)", arg)
 }
 
 func printToken(w io.Writer, name, token string) error {

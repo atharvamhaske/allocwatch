@@ -19,6 +19,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/fstest"
+	"time"
 
 	"allocwatch/server/internal/store"
 )
@@ -309,6 +311,30 @@ func TestBodyLimits(t *testing.T) {
 	}
 }
 
+func TestSlowUploadTimesOut(t *testing.T) {
+	f := newFixture(t)
+	srv := httptest.NewUnstartedServer(f.h)
+	srv.Config.ReadTimeout = 200 * time.Millisecond
+	srv.Start()
+	defer srv.Close()
+	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	fmt.Fprintf(conn, "POST /api/v1/reports HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer %s\r\n"+
+		"Content-Type: application/json\r\nContent-Length: 5000\r\n\r\n{\"schema\":", f.token)
+	res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	body, _ := io.ReadAll(res.Body)
+	if res.StatusCode != http.StatusRequestTimeout || bytes.Contains(body, []byte("127.0.0.1")) {
+		t.Fatalf("%d %s", res.StatusCode, body)
+	}
+}
+
 func TestUploadRejectsBadContent(t *testing.T) {
 	f := newFixture(t)
 	var packed bytes.Buffer
@@ -430,6 +456,31 @@ func TestStaticFiles(t *testing.T) {
 	f.h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/", nil))
 	if w.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("post to /: %d", w.Code)
+	}
+}
+
+func TestUnknownPagesGetTheSite404(t *testing.T) {
+	f := newFixture(t)
+	page := "<!doctype html><h1>There is no page here.</h1>"
+	h := New(f.store, fstest.MapFS{"404.html": {Data: []byte(page)}}, slog.New(slog.DiscardHandler))
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		for _, target := range []string{"/nope", "/a/b", "/.env", "/assets/gone.js"} {
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequest(method, target, nil))
+			want := page
+			if method == http.MethodHead {
+				want = ""
+			}
+			if w.Code != http.StatusNotFound || w.Body.String() != want ||
+				w.Header().Get("Content-Type") != "text/html; charset=utf-8" || w.Header().Get("Cache-Control") != "no-cache" {
+				t.Errorf("%s %s: %d %v %q", method, target, w.Code, w.Header(), w.Body)
+			}
+		}
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/nope", nil))
+	if w.Code != http.StatusNotFound || decode[map[string]string](t, w)["error"] == "" {
+		t.Errorf("api: %d %s", w.Code, w.Body)
 	}
 }
 

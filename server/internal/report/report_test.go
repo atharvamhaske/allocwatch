@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -267,5 +268,22 @@ func BenchmarkDecode(b *testing.B) {
 		if _, err := Decode(bytes.NewReader(raw)); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+// The comparer writes one gofunc step for each leaked package.
+func TestValidateAcceptsAStepForEveryLeak(t *testing.T) {
+	doc, err := Decode(bytes.NewReader(load(t, "fail.json")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	leak, step := doc.Leaks[0], doc.Gofunc.Steps[len(doc.Gofunc.Steps)-1]
+	for i := range 300 {
+		leak.Package = "example.com/p" + strconv.Itoa(i)
+		doc.Leaks = append(doc.Leaks, leak)
+		doc.Gofunc.Steps = append(doc.Gofunc.Steps, step)
+	}
+	if err := doc.Validate(); err != nil {
+		t.Fatal(err)
 	}
 }
