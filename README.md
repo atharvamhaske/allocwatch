@@ -236,7 +236,7 @@ checks:
 | `GET /api/v1/repos/{owner}/{name}/history?package=&benchmark=&limit=` | `allocs/op` and `B/op` of one benchmark for each run, oldest first. |
 | `GET /healthz` | `200` when the database answers. |
 
-An upload needs `Authorization: Bearer <token>` and `Content-Type: application/json`. Errors are `401` for the token, `413` over 2 MiB, `415` for another content type, and `422` when the report does not match schema 1 or schema 2.
+An upload needs `Authorization: Bearer <token>` and `Content-Type: application/json`. Errors are `401` for the token, `408` when the report takes too long to arrive, `413` over 2 MiB, `415` for another content type, and `422` when the report does not match schema 1 or schema 2.
 
 ### Run it without Docker
 
