@@ -27,7 +27,9 @@ const usage = `usage:
   server repo rotate owner/name    replace the upload token
   server repo list
 
-ALLOCWATCH_ADDR, ALLOCWATCH_DB and ALLOCWATCH_STATIC set the same options`
+ALLOCWATCH_ADDR, ALLOCWATCH_DB and ALLOCWATCH_STATIC set the same options.
+With ALLOCWATCH_REPO and ALLOCWATCH_REPO_TOKEN set, serve adds that repository
+with that token at start, for hosts that give no shell and no lasting disk.`
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -73,6 +75,9 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 		return err
 	}
 	defer st.Close()
+	if err := repoFromEnv(ctx, st, os.Getenv("ALLOCWATCH_REPO"), os.Getenv("ALLOCWATCH_REPO_TOKEN")); err != nil {
+		return err
+	}
 
 	var web fs.FS
 	if *dir != "" {
@@ -114,6 +119,27 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 	stop, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	return srv.Shutdown(stop)
+}
+
+// repoFromEnv adds the repository named in the environment, or gives it the
+// token from the environment if it is there already. The token is not logged.
+func repoFromEnv(ctx context.Context, st store.Store, name, token string) error {
+	if name == "" && token == "" {
+		return nil
+	}
+	if name == "" || token == "" {
+		return errors.New("set ALLOCWATCH_REPO and ALLOCWATCH_REPO_TOKEN together")
+	}
+	cred, err := api.ParseToken(token)
+	if err != nil {
+		return fmt.Errorf("ALLOCWATCH_REPO_TOKEN: %w", err)
+	}
+	if err := st.CreateRepo(ctx, name, cred); errors.Is(err, store.ErrExists) {
+		return st.SetCredential(ctx, name, cred)
+	} else if err != nil {
+		return err
+	}
+	return nil
 }
 
 func repo(ctx context.Context, args []string, stdout io.Writer) error {

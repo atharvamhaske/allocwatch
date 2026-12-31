@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,6 +14,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"allocwatch/server/internal/api"
+	"allocwatch/server/internal/store"
 )
 
 type syncBuffer struct {
@@ -96,5 +100,41 @@ func TestServeStartsAndStops(t *testing.T) {
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRepoFromEnv(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenSQLite(ctx, filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := repoFromEnv(ctx, st, "", ""); err != nil {
+		t.Fatalf("unset: %v", err)
+	}
+	for _, c := range [][2]string{{"acme/api", ""}, {"", "x"}, {"acme/api", "awt_bad"}, {"not a repo", "awt_0123456789abcdef_" + strings.Repeat("a", 64)}} {
+		if err := repoFromEnv(ctx, st, c[0], c[1]); err == nil {
+			t.Errorf("%q should fail", c)
+		}
+	}
+	first, _ := api.NewToken()
+	second, _ := api.NewToken()
+	for _, token := range []string{first, first, second} {
+		if err := repoFromEnv(ctx, st, "acme/api", token); err != nil {
+			t.Fatal(err)
+		}
+	}
+	firstCred, _ := api.ParseToken(first)
+	if _, _, _, err := st.CredentialByID(ctx, firstCred.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("old token still known: %v", err)
+	}
+	secondCred, _ := api.ParseToken(second)
+	_, name, hash, err := st.CredentialByID(ctx, secondCred.ID)
+	if err != nil || name != "acme/api" || !bytes.Equal(hash, secondCred.Hash) {
+		t.Fatalf("got %q %v", name, err)
+	}
+	if repos, err := st.ListRepos(ctx); err != nil || len(repos) != 1 {
+		t.Fatalf("repos: %v %v", repos, err)
 	}
 }

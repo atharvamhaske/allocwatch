@@ -29,6 +29,17 @@ func NewToken() (string, store.Credential) {
 	return "awt_" + idText + "_" + secretText, store.Credential{ID: idText, Hash: hashSecret(secretText)}
 }
 
+var errTokenForm = errors.New("a token looks like awt_<16 hex>_<64 hex>")
+
+// ParseToken returns the credential to store for a token made by NewToken.
+func ParseToken(token string) (store.Credential, error) {
+	parts := tokenForm.FindStringSubmatch(token)
+	if parts == nil {
+		return store.Credential{}, errTokenForm
+	}
+	return store.Credential{ID: parts[1], Hash: hashSecret(parts[2])}, nil
+}
+
 func hashSecret(secret string) []byte {
 	sum := sha256.Sum256([]byte(secret))
 	return sum[:]
