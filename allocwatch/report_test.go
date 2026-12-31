@@ -220,3 +220,18 @@ func TestTableKeepsLongNames(t *testing.T) {
 		t.Errorf("the columns do not line up %v:\n%s", ends, text)
 	}
 }
+
+func TestFailSummaryStaysShort(t *testing.T) {
+	var in ReportInput
+	for i := 0; i < maxListed+5; i++ {
+		in.Findings = append(in.Findings, Finding{File: "a.go", Line: i + 1, Analyzer: "vet", Rule: "printf", Message: "m", Status: "new"})
+	}
+	text, _ := reportText(t, in)
+	summary := summaryOf(text)
+	if got := strings.Count(summary, "- `a.go:"); got != maxListed || !strings.Contains(summary, "- and 5 more in the log\n") {
+		t.Errorf("%d findings in the summary:\n%s", got, summary)
+	}
+	if !strings.Contains(summary, "### AllocWatch: 25 regression(s)") || strings.Count(text, "\na.go:") != maxListed+5 {
+		t.Errorf("the log has to hold every finding:\n%s", text)
+	}
+}

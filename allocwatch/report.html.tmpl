@@ -95,7 +95,7 @@
 <body>
 <main>
 <header><span>Alloc<b>W</b>atch</span></header>
-{{define "verdict"}}<span class="verdict {{.}}">{{label .}}</span>{{end -}}
+{{define "verdict"}}<span class="verdict {{.}}">{{.}}</span>{{end -}}
 {{define "metric"}}<div>
   <strong>{{.Name}}</strong><em{{if .M.Failed}} class="up"{{end}}>{{or (change .M) "no change"}}</em>
   <span>base</span><i style="width: {{width .M .M.Base}}%"></i><output>{{num .M.Base}}</output>

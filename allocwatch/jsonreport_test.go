@@ -1,10 +1,12 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestBuildDocumentRegression(t *testing.T) {
@@ -64,5 +66,43 @@ func TestSkippedDocument(t *testing.T) {
 	}
 	if failed || doc.Verdict != "skipped" {
 		t.Fatalf("verdict %s", doc.Verdict)
+	}
+}
+
+func TestStepsFitTheServer(t *testing.T) {
+	var leaks []LeakResult
+	for i := 0; i < maxSteps+50; i++ {
+		leaks = append(leaks, LeakResult{Package: fmt.Sprintf("example.com/demo/p%d", i), Dir: ".", Delta: 1, Status: "measured"})
+	}
+	_, doc := reportText(t, ReportInput{HeadLeaks: leaks})
+	if len(doc.Gofunc.Steps) != maxSteps || len(doc.Leaks) != len(leaks) {
+		t.Fatalf("%d steps, %d leaks", len(doc.Gofunc.Steps), len(doc.Leaks))
+	}
+}
+
+func TestStepNoteHasNoControlCharacters(t *testing.T) {
+	module := func(body string) string {
+		dir := t.TempDir()
+		writeFile(t, filepath.Join(dir, "go.mod"), "module example.com/demo\n\ngo 1.22\n")
+		writeFile(t, filepath.Join(dir, "a_test.go"), "package demo\n\nimport \"testing\"\n\nfunc BenchmarkA(b *testing.B) { "+body+" }\n")
+		return dir
+	}
+	in := ReportInput{
+		Root:       module(""),
+		BaseBench:  []BenchRun{run("example.com/demo", "BenchmarkA", 3, 240)},
+		HeadBench:  []BenchRun{run("example.com/demo", "BenchmarkA", 11, 240)},
+		Thresholds: DefaultThresholds(),
+	}
+	doc, _, err := BuildDocument(in, ReportMeta{
+		BaseRoot: module(`b.Fatal("\x1b[31mboom\x1b[0m")`), ProfileDir: t.TempDir(), ProfileTime: time.Minute,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Gofunc.Steps) != 1 {
+		t.Fatalf("steps %+v", doc.Gofunc.Steps)
+	}
+	if note := doc.Gofunc.Steps[0].Note; !strings.Contains(note, "boom") || strings.Contains(note, "\x1b") {
+		t.Fatalf("note %q", note)
 	}
 }

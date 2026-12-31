@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func reportFile(t *testing.T, text string) string {
@@ -110,5 +111,38 @@ func TestUploadURL(t *testing.T) {
 func TestUploadRejectsHeaderInjection(t *testing.T) {
 	if _, err := uploadReport("http://127.0.0.1:1", reportFile(t, "{}"), "a\r\nX-Evil: 1"); err == nil || !strings.Contains(err.Error(), "characters") {
 		t.Fatalf("err %v", err)
+	}
+}
+
+func TestUploadNeedsAnAnswerFromAllocWatch(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("<html>Sign in</html>"))
+	}))
+	defer srv.Close()
+	if msg, err := uploadReport(srv.URL, reportFile(t, "{}"), "awt_a_b"); err == nil {
+		t.Fatalf("a page of another site counts as an upload: %q", msg)
+	}
+}
+
+func TestUploadWaitsForASleepingServer(t *testing.T) {
+	if uploadTimeout < 75*time.Second {
+		t.Fatalf("%s is too short for a server that takes about a minute to start", uploadTimeout)
+	}
+}
+
+func TestUploadMeasuresTheReportWithoutIndentation(t *testing.T) {
+	var got int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		got = len(raw)
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"id":7,"repo":"acme/api"}`))
+	}))
+	defer srv.Close()
+	if _, err := uploadReport(srv.URL, reportFile(t, "{"+strings.Repeat(" ", maxUpload)+"}"), "awt_a_b"); err != nil || got != 2 {
+		t.Fatalf("sent %d bytes, %v", got, err)
+	}
+	if _, err := uploadReport(srv.URL, reportFile(t, `"`+strings.Repeat("a", maxUpload)+`"`), "awt_a_b"); err == nil {
+		t.Fatal("a report over the limit was sent")
 	}
 }

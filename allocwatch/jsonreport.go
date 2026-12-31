@@ -9,6 +9,9 @@ import (
 
 const reportSchema = 2
 
+// maxSteps is how many follow-up steps the server accepts.
+const maxSteps = 200
+
 // Document is AllocWatch report schema 2.
 // ns/op is recorded for display and is never a gate.
 // Schema 2 adds findings. Schema 1 reports stay valid for the server.
@@ -258,6 +261,11 @@ func BuildDocument(in ReportInput, meta ReportMeta) (Document, bool, error) {
 	}
 
 	addFollowUp(in.Root, &doc, meta)
+	doc.Gofunc.Steps = doc.Gofunc.Steps[:min(len(doc.Gofunc.Steps), maxSteps)]
+	for i := range doc.Gofunc.Steps {
+		// A note can quote the output of a benchmark, which may have colors.
+		doc.Gofunc.Steps[i].Note = stripControls(doc.Gofunc.Steps[i].Note)
+	}
 	return doc, failed, nil
 }
 
