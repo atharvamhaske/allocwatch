@@ -2,11 +2,13 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestBuildDocumentRegression(t *testing.T) {
@@ -104,5 +106,65 @@ func TestStepNoteHasNoControlCharacters(t *testing.T) {
 	}
 	if note := doc.Gofunc.Steps[0].Note; !strings.Contains(note, "boom") || strings.Contains(note, "\x1b") {
 		t.Fatalf("note %q", note)
+	}
+}
+
+func TestOddBenchmarksFitTheServer(t *testing.T) {
+	long := "BenchmarkLong/" + strings.Repeat("é", 5000)
+	in := ReportInput{Thresholds: DefaultThresholds(), Root: t.TempDir()}
+	add := func(name string, base, head float64) {
+		in.BaseBench = append(in.BaseBench, run("demo", name, 1, base))
+		in.HeadBench = append(in.HeadBench, run("demo", name, 1, head))
+	}
+	add("BenchmarkGood", 64, 64)
+	add(long+"1", 64, 6400)
+	add(long+"2", 64, 64)
+	add("BenchmarkNegative", -1, -1)
+	add("BenchmarkRose", -1, 6400)
+	add("BenchmarkHuge", 1, math.Inf(1))
+	add("BenchmarkNaN", math.NaN(), 64)
+
+	doc, failed, err := BuildDocument(in, ReportMeta{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := doc.Marshal(); err != nil {
+		t.Fatal(err)
+	}
+	if !failed || len(doc.Benchmarks) != len(in.HeadBench) {
+		t.Fatalf("failed %v with %d rows", failed, len(doc.Benchmarks))
+	}
+	names := map[string]bool{}
+	for i, b := range doc.Benchmarks {
+		names[b.Name] = true
+		if len(b.Name) > maxReportName || !utf8.ValidString(b.Name) || len(b.Reproduce) > maxReportText {
+			t.Errorf("row %d: name of %d bytes, command of %d", i, len(b.Name), len(b.Reproduce))
+		}
+		for _, v := range []float64{*b.Bytes.Base, *b.Bytes.Head} {
+			if !(v >= 0 && v <= maxReportValue) {
+				t.Errorf("%.40s has %v B/op", b.Name, v)
+			}
+		}
+		if want := *b.Bytes.Head - *b.Bytes.Base; *b.Bytes.Delta != want {
+			t.Errorf("%.40s has delta %v, want %v", b.Name, *b.Bytes.Delta, want)
+		}
+	}
+	if len(names) != len(doc.Benchmarks) {
+		t.Errorf("%d names for %d rows", len(names), len(doc.Benchmarks))
+	}
+	if good := doc.Benchmarks[0]; good.Name != "BenchmarkGood" || *good.Bytes.Head != 64 || good.Verdict != "ok" {
+		t.Errorf("good row %+v", good)
+	}
+	for i, want := range map[int]string{1: "regressed", 2: "ok", 3: "ok", 4: "regressed"} {
+		if got := doc.Benchmarks[i].Verdict; got != want {
+			t.Errorf("row %d is %s, want %s", i, got, want)
+		}
+	}
+	var notes []string
+	for _, s := range doc.Skipped {
+		notes = append(notes, s.Reason)
+	}
+	if len(notes) != 4 || !strings.HasPrefix(notes[0], "BenchmarkNegative reported -1 B/op") {
+		t.Errorf("notes %q", notes)
 	}
 }

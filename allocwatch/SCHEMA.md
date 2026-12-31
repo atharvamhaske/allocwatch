@@ -27,6 +27,8 @@ Schema 2 adds `findings`. The server still accepts schema 1 reports, which have 
 
 Each of `allocs`, `bytes`, and `ns` has `base`, `head`, `delta`, `pct`, and `failed`. A missing side is `null`. `ns.failed` is always false.
 
+A name over 1,024 bytes is cut to that length and ends in `...` and a hash of the full name. A value below zero, above 1e18, or not a number is written as the nearest one in that range, or as 0, and `skipped` names the benchmark and the value.
+
 `file` and `line` point at the `Benchmark` function when AllocWatch can find it.
 
 A regressed row can also have:

@@ -1,16 +1,24 @@
 package main
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 )
 
 const reportSchema = 2
 
-// maxSteps is how many follow-up steps the server accepts.
-const maxSteps = 200
+// The server refuses a whole report when one part of it is past these limits.
+const (
+	maxSteps       = 200
+	maxReportName  = 1024
+	maxReportText  = 8192
+	maxReportValue = 1e18
+)
 
 // Document is AllocWatch report schema 2.
 // ns/op is recorded for display and is never a gate.
@@ -182,7 +190,9 @@ func BuildDocument(in ReportInput, meta ReportMeta) (Document, bool, error) {
 	}
 
 	failed := false
-	for _, c := range cmps {
+	for i := range cmps {
+		doc.Skipped = append(doc.Skipped, fitValues(&cmps[i])...)
+		c := cmps[i]
 		row := benchToJS(c)
 		if c.Failed() {
 			failed = true
@@ -265,8 +275,57 @@ func BuildDocument(in ReportInput, meta ReportMeta) (Document, bool, error) {
 	for i := range doc.Gofunc.Steps {
 		// A note can quote the output of a benchmark, which may have colors.
 		doc.Gofunc.Steps[i].Note = stripControls(doc.Gofunc.Steps[i].Note)
+		doc.Gofunc.Steps[i].Title = clipText(doc.Gofunc.Steps[i].Title, maxReportName)
+	}
+	// Profiling needs the full names, so they are shortened after it.
+	for i := range doc.Benchmarks {
+		b := &doc.Benchmarks[i]
+		b.Name = fitName(b.Name)
+		if len(b.Reproduce) > maxReportText {
+			b.Reproduce = ""
+		}
 	}
 	return doc, failed, nil
+}
+
+// fitValues moves numbers the server refuses into its range, and returns a note
+// for each. b.ReportMetric can set B/op and allocs/op to anything, even NaN.
+func fitValues(c *BenchCompare) []SkipJS {
+	var notes []SkipJS
+	for _, ch := range []*MetricChange{&c.Allocs, &c.Bytes, &c.Ns} {
+		fit := func(v float64) float64 {
+			if v >= 0 && v <= maxReportValue {
+				return v
+			}
+			fitted := 0.0
+			if v > 0 {
+				fitted = maxReportValue
+			}
+			note := SkipJS{Package: c.Package, Reason: fmt.Sprintf("%s reported %g %s, which a report cannot hold, so it is shown as %g",
+				fitName(c.Name), v, ch.Metric, fitted)}
+			if !slices.Contains(notes, note) {
+				notes = append(notes, note)
+			}
+			return fitted
+		}
+		base, head := fit(ch.Base), fit(ch.Head)
+		if base != ch.Base || head != ch.Head {
+			failed := ch.Failed
+			*ch = displayMetric(ch.Metric, base, head)
+			ch.Failed = failed
+		}
+	}
+	return notes
+}
+
+// fitName shortens a name the server refuses. The hash keeps two long names apart
+// and is the same on every run, so the benchmark keeps one history.
+func fitName(name string) string {
+	if len(name) <= maxReportName {
+		return name
+	}
+	end := fmt.Sprintf("...%x", sha256.Sum256([]byte(name)))[:11]
+	return clipText(name, maxReportName-len(end)) + end
 }
 
 func benchToJS(c BenchCompare) BenchJS {
