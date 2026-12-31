@@ -184,3 +184,43 @@ func splitLines(text string) []string {
 	}
 	return out
 }
+
+func TestBenchmarkInAFileForAnotherSystemIsNotTheLocation(t *testing.T) {
+	root := t.TempDir()
+	const bench = "import \"testing\"\n\nfunc BenchmarkA(b *testing.B) {}\n"
+	writeFile(t, filepath.Join(root, "go.mod"), "module example.com/demo\n\ngo 1.22\n")
+	writeFile(t, filepath.Join(root, "a_test.go"), "//go:build never\n\npackage demo\n\n"+bench)
+	writeFile(t, filepath.Join(root, "b_test.go"), "package demo\n\n"+bench)
+	locs, err := FindBenchmarks(root)
+	if err != nil || len(locs) != 1 || locs[0].File != "b_test.go" {
+		t.Fatalf("got %+v err %v", locs, err)
+	}
+}
+
+func TestTestingImportedUnderAnotherName(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "go.mod"), "module example.com/demo\n\ngo 1.22\n")
+	writeFile(t, filepath.Join(root, "a_test.go"), "package demo\n\nimport tt \"testing\"\n\nfunc TestMain(m *tt.M) { m.Run() }\nfunc TestA(t *tt.T) {}\nfunc BenchmarkA(b *tt.B) {}\n")
+	mods, err := ScanRepo(root)
+	if err != nil || len(mods) != 1 || len(mods[0].Packages) != 1 {
+		t.Fatalf("got %+v err %v", mods, err)
+	}
+	if p := mods[0].Packages[0]; !p.HasBench || !p.HasTest || !p.HasTestMain {
+		t.Fatalf("got %+v", p)
+	}
+	if err := WriteProbe(root, filepath.Join(t.TempDir(), "probe.go"), "/tmp/result"); err != errHasTestMain {
+		t.Fatalf("a second TestMain would not build: %v", err)
+	}
+}
+
+func TestScanFollowsALinkToTheRoot(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "go.mod"), "module example.com/demo\n\ngo 1.22\n")
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(root, link); err != nil {
+		t.Fatal(err)
+	}
+	if mods, err := ScanRepo(link); err != nil || len(mods) != 1 {
+		t.Fatalf("got %+v err %v", mods, err)
+	}
+}

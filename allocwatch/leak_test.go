@@ -153,3 +153,15 @@ func TestLeakOutsideTheRepositoryPointsAtTheTests(t *testing.T) {
 		t.Errorf("got %+v", got)
 	}
 }
+
+func TestProbeInAPackageWithANonASCIIName(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "a.go"), "package café\n")
+	probe := filepath.Join(t.TempDir(), "probe.go")
+	if err := WriteProbe(root, probe, "/tmp/result"); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(probe); !strings.HasPrefix(string(raw), "package café\n") {
+		t.Fatalf("got %.40q", raw)
+	}
+}

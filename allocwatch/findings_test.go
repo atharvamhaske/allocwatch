@@ -297,3 +297,40 @@ func TestPackageNamedLikeItsModule(t *testing.T) {
 		}
 	}
 }
+
+func TestLongOldFindingStaysExisting(t *testing.T) {
+	for _, msg := range []string{strings.Repeat("long ", 300), "a \x1b[31mred\x1b[0m word"} {
+		old := []Finding{{File: "a.go", Line: 3, Analyzer: "vet", Rule: "printf", Message: msg}}
+		if got := DiffFindings(old, old); got[0].Status != "existing" {
+			t.Errorf("a finding of %d bytes that base has is %q", len(msg), got[0].Status)
+		}
+	}
+}
+
+func TestVetFindingAfterAVeryLongLine(t *testing.T) {
+	raw := "a.go:1:1: " + strings.Repeat("x", 2<<20) + "\nb.go:2:1: unreachable code\n"
+	got := parseVetOutput("/repo", ".", []byte(raw))
+	if len(got) != 2 || got[1].File != "b.go" {
+		t.Fatalf("got %d findings", len(got))
+	}
+}
+
+func TestRaceSiteDropsClosureNumbersOnly(t *testing.T) {
+	for fn, want := range map[string]string{
+		"example.com/m.Run.func1":                "example.com/m.Run",
+		"example.com/m.Run.gowrap2":              "example.com/m.Run",
+		"example.com/m.Run-range1":               "example.com/m.Run",
+		"example.com/m.Run-range2.1":             "example.com/m.Run",
+		"example.com/m.(*T).Run.func2.1":         "example.com/m.(*T).Run",
+		"main.main.func1":                        "main.main",
+		"example.com/m.func1":                    "example.com/m.func1",
+		"example.com/x-range1/my-range2.Run":     "example.com/x-range1/my-range2.Run",
+		"example.com/x-range1/m.(*T).Run-range3": "example.com/x-range1/m.(*T).Run",
+	} {
+		chunk := "\nWrite at 0x00c000012345 by goroutine 7:\n  " + fn + "()\n      /repo/a.go:9 +0x44\n\n"
+		_, _, sites := raceSites("/repo", ".", chunk)
+		if len(sites) != 1 || sites[0] != "a.go"+siteSep+bareFunc(want) {
+			t.Errorf("%s: got %q", fn, sites)
+		}
+	}
+}

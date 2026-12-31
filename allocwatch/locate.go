@@ -22,7 +22,7 @@ type BenchLoc struct {
 // path relative to root. Directories named vendor, testdata, .git and
 // .chainguard and allocwatch are skipped.
 func FindBenchmarks(root string) ([]BenchLoc, error) {
-	root, err := filepath.Abs(root)
+	root, err := realDir(root)
 	if err != nil {
 		return nil, err
 	}
@@ -40,7 +40,7 @@ func FindBenchmarks(root string) ([]BenchLoc, error) {
 			}
 			return nil
 		}
-		if !strings.HasSuffix(path, "_test.go") {
+		if !strings.HasSuffix(path, "_test.go") || !fileBuilds(path) {
 			return nil
 		}
 		locs, err := benchmarksInFile(root, path)
@@ -51,6 +51,16 @@ func FindBenchmarks(root string) ([]BenchLoc, error) {
 		return nil
 	})
 	return out, err
+}
+
+// realDir is a directory without symbolic links in it. A walk does not enter a
+// root that is a link, and the tools print the real path of a file.
+func realDir(dir string) (string, error) {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(dir)
 }
 
 func skipDir(name string) bool {
@@ -109,24 +119,27 @@ func benchmarksInFile(root, path string) ([]BenchLoc, error) {
 }
 
 func isBenchmarkFunc(fn *ast.FuncDecl) bool {
+	return takesPointerTo(fn, "B")
+}
+
+// takesPointerTo reports whether the one parameter of a function is *name or
+// *pkg.name. A file can import testing under any name, so like go test this does
+// not look at pkg.
+func takesPointerTo(fn *ast.FuncDecl, name string) bool {
 	if fn.Type == nil || fn.Type.Params == nil || len(fn.Type.Params.List) != 1 {
 		return false
 	}
-	return typeString(fn.Type.Params.List[0].Type) == "*testing.B" ||
-		typeString(fn.Type.Params.List[0].Type) == "*B"
-}
-
-func typeString(expr ast.Expr) string {
-	switch t := expr.(type) {
-	case *ast.StarExpr:
-		return "*" + typeString(t.X)
-	case *ast.Ident:
-		return t.Name
-	case *ast.SelectorExpr:
-		return typeString(t.X) + "." + t.Sel.Name
-	default:
-		return ""
+	ptr, ok := fn.Type.Params.List[0].Type.(*ast.StarExpr)
+	if !ok {
+		return false
 	}
+	switch t := ptr.X.(type) {
+	case *ast.Ident:
+		return t.Name == name
+	case *ast.SelectorExpr:
+		return t.Sel.Name == name
+	}
+	return false
 }
 
 func packageImportPath(root, dir string) (string, error) {
