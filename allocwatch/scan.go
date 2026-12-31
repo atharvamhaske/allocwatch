@@ -49,7 +49,7 @@ type Package struct {
 
 // ScanRepo finds modules and packages that AllocWatch should run.
 func ScanRepo(root string) ([]Module, error) {
-	root, err := filepath.Abs(root)
+	root, err := realDir(root)
 	if err != nil {
 		return nil, err
 	}
@@ -224,9 +224,12 @@ type fileInfo struct {
 func inspectGoFile(path string) (*fileInfo, error) {
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, path, nil, 0)
-	if err != nil && f != nil && f.Name != nil && strings.HasSuffix(path, "_test.go") {
-		// Keep a test file that does not parse in the list, so the build fails
-		// with a message instead of the package dropping out without one.
+	if err != nil && f != nil && f.Name != nil {
+		// Keep a file that does not parse in the list, so the build fails with a
+		// message instead of the package dropping out without one.
+		if !strings.HasSuffix(path, "_test.go") {
+			return &fileInfo{pkgName: f.Name.Name}, nil
+		}
 		text, readErr := os.ReadFile(path)
 		return &fileInfo{
 			pkgName:  f.Name.Name,
@@ -259,19 +262,11 @@ func inspectGoFile(path string) (*fileInfo, error) {
 }
 
 func isTestMain(fn *ast.FuncDecl) bool {
-	if fn.Type == nil || fn.Type.Params == nil || len(fn.Type.Params.List) != 1 {
-		return false
-	}
-	ts := typeString(fn.Type.Params.List[0].Type)
-	return ts == "*testing.M" || ts == "*M"
+	return takesPointerTo(fn, "M")
 }
 
 func isTestFunc(fn *ast.FuncDecl) bool {
-	if fn.Type == nil || fn.Type.Params == nil || len(fn.Type.Params.List) != 1 {
-		return false
-	}
-	ts := typeString(fn.Type.Params.List[0].Type)
-	return ts == "*testing.T" || ts == "*T"
+	return takesPointerTo(fn, "T")
 }
 
 // fileBuilds reports whether build tags and the file name select a file on this

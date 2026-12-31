@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -20,15 +19,15 @@ var (
 	raceSide  = regexp.MustCompile(`(?i)^(?:previous )?(?:atomic )?(?:read|write) at 0x`)
 	tidyMod   = regexp.MustCompile(`(?m)^--- current/go\.mod`)
 	tidySum   = regexp.MustCompile(`(?m)^--- current/go\.sum`)
-	raceWrap  = regexp.MustCompile(`\.(?:func|gowrap|deferwrap)\d.*$`)
+	// raceWrap is what go adds to a function name for a closure in it. The import
+	// path and the name of a function can look the same, so those come first.
+	raceWrap = regexp.MustCompile(`((?:^|/)[^/.]+\.[^/]*?)(?:\.func|\.gowrap|\.deferwrap|-range)\d[^/]*$`)
 )
 
 func parseVetOutput(root, module string, raw []byte) []Finding {
 	var out []Finding
-	sc := bufio.NewScanner(bytes.NewReader(raw))
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "go:") {
 			continue
 		}
@@ -287,7 +286,7 @@ func raceSites(root, module, chunk string) (string, int, []string) {
 		top := ""
 		for i++; i+1 < len(lines) && strings.TrimSpace(lines[i]) != ""; i += 2 {
 			fn := strings.TrimSuffix(strings.TrimSpace(lines[i]), "()")
-			fn = raceWrap.ReplaceAllString(fn, "")
+			fn = raceWrap.ReplaceAllString(fn, "$1")
 			if top == "" {
 				top = fn
 			}

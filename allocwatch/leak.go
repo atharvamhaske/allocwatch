@@ -118,19 +118,7 @@ func WriteProbe(pkgDir, probePath, resultPath string) error {
 var errHasTestMain = fmt.Errorf("package already has TestMain")
 
 func safeIdent(name string) bool {
-	if name == "" {
-		return false
-	}
-	for i, c := range name {
-		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_' {
-			continue
-		}
-		if i > 0 && c >= '0' && c <= '9' {
-			continue
-		}
-		return false
-	}
-	return true
+	return token.IsIdentifier(name)
 }
 
 // WriteOverlay writes a go test -overlay file that adds the probe into pkgDir

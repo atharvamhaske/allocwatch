@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -97,6 +98,17 @@ func RunAnalysis(cfg AnalyzeConfig) (AnalyzeResult, error) {
 	}
 	if err := os.MkdirAll(cfg.Work, 0o755); err != nil {
 		return AnalyzeResult{}, err
+	}
+	// The tools run in other directories and print real paths.
+	for _, dir := range []*string{&cfg.Work, &cfg.Root, &cfg.BaseRoot} {
+		if *dir == "" {
+			continue
+		}
+		real, err := realDir(*dir)
+		if err != nil {
+			return AnalyzeResult{}, err
+		}
+		*dir = real
 	}
 	deadline := time.Now().Add(cfg.Budget)
 	mods, err := ScanRepo(cfg.Root)
@@ -299,13 +311,12 @@ func (t *toolset) ensure(name, pkg, version string, deadline time.Time) (string,
 	ctx, cancel := context.WithTimeout(context.Background(), minDuration(remain, 3*time.Minute))
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "go", "install", pkg)
-	stopWholeGroup(cmd)
 	// The flags and the workspace of the repository do not apply to a tool.
 	cmd.Env = append(os.Environ(), "GOBIN="+t.dir, "GOTOOLCHAIN=local", "GOFLAGS=", "GOWORK=off")
 	var errBuf bytes.Buffer
 	cmd.Stdout = io.Discard
 	cmd.Stderr = &errBuf
-	if err := cmd.Run(); err != nil {
+	if err := runGroup(cmd); err != nil {
 		msg := strings.TrimSpace(errBuf.String())
 		if msg == "" {
 			msg = err.Error()
@@ -439,7 +450,7 @@ func runTidy(root string, m Module, deadline time.Time) ([]Finding, error) {
 
 func runRace(root string, m Module, deadline time.Time) ([]Finding, error) {
 	raw, err := runModuleToolEnv(root, m, deadline, []string{"CGO_ENABLED=1"},
-		append([]string{"go", "test", "-race", "-vet=off", "-count=1", "-timeout", "3m"}, m.patterns()...)...)
+		append([]string{"go", "test", "-race", "-trimpath=false", "-vet=off", "-count=1", "-timeout", "3m"}, m.patterns()...)...)
 	rows := parseRaceOutput(root, m.Dir, m.Path, raw)
 	if err == nil || errors.Is(err, errBudget) || nothingToCheck(raw) {
 		return rows, err
@@ -453,6 +464,9 @@ func runRace(root string, m Module, deadline time.Time) ([]Finding, error) {
 		// ran the tests. Skip race rather than fail the check twice.
 		return nil, errors.New("tests did not finish under the race detector")
 	}
+	if errors.Is(err, errOutputCut) {
+		return rows, err
+	}
 	if !exited(err) || testsCutShort(raw) {
 		return rows, errors.New("tests did not finish under the race detector")
 	}
@@ -462,6 +476,7 @@ func runRace(root string, m Module, deadline time.Time) ([]Finding, error) {
 var (
 	errBudget    = errors.New("the static analysis time budget ran out")
 	errNoCompile = errors.New("some packages did not compile")
+	errOutputCut = errors.New("the tool printed more output than AllocWatch reads")
 )
 
 // exited reports whether a tool ran to its own end. A non-zero exit is normal
@@ -504,6 +519,9 @@ func runModuleTool(root string, m Module, deadline time.Time, args ...string) ([
 func runModuleToolEnv(root string, m Module, deadline time.Time, extraEnv []string, args ...string) ([]byte, error) {
 	var buf limitedBuffer
 	err := runTool(moduleAbs(root, m.Dir), deadline, append(moduleEnv(root, m), extraEnv...), &buf, &buf, args...)
+	if err != nil && exited(err) && buf.cut {
+		err = errOutputCut
+	}
 	return buf.Bytes(), err
 }
 
@@ -542,11 +560,10 @@ func runTool(dir string, deadline time.Time, env []string, stdout, stderr io.Wri
 	ctx, cancel := context.WithTimeout(context.Background(), remain)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
-	stopWholeGroup(cmd)
 	cmd.Dir = dir
 	cmd.Env = append(append(os.Environ(), env...), "GOTOOLCHAIN=local")
 	cmd.Stdout, cmd.Stderr = stdout, stderr
-	err := cmd.Run()
+	err := runGroup(cmd)
 	if ctx.Err() == context.DeadlineExceeded {
 		return errBudget
 	}
@@ -562,14 +579,44 @@ func stopWholeGroup(cmd *exec.Cmd) {
 	cmd.WaitDelay = 5 * time.Second
 }
 
+// runGroup runs a command in a process group of its own. A signal that ends the
+// check does not reach that group, so it is passed on before it is obeyed.
+func runGroup(cmd *exec.Cmd) error {
+	stopWholeGroup(cmd)
+	stop := make(chan os.Signal, 1)
+	for _, sig := range []os.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP} {
+		if !signal.Ignored(sig) {
+			signal.Notify(stop, sig)
+		}
+	}
+	defer signal.Stop(stop)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		select {
+		case sig := <-stop:
+			_ = cmd.Cancel()
+			signal.Reset(sig)
+			_ = syscall.Kill(os.Getpid(), sig.(syscall.Signal))
+		case <-done:
+		}
+	}()
+	return cmd.Wait()
+}
+
 // limitedBuffer keeps the first maxToolOutput bytes and drops the rest.
 type limitedBuffer struct {
 	buf bytes.Buffer
+	cut bool // something was dropped
 }
 
 func (b *limitedBuffer) Write(p []byte) (int, error) {
 	room := max(0, maxToolOutput-b.buf.Len())
 	_, _ = b.buf.Write(p[:min(room, len(p))])
+	b.cut = b.cut || len(p) > room
 	return len(p), nil
 }
 

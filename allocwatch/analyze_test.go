@@ -5,7 +5,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -391,5 +393,109 @@ func TestAnalyzerTimeoutStopsItsChildren(t *testing.T) {
 	time.Sleep(3 * time.Second)
 	if fileExists(mark) {
 		t.Error("a child process outlived the timeout")
+	}
+}
+
+const racyTest = "package demo\n\nimport \"testing\"\n\nfunc TestRace(t *testing.T) {\n\tn, done := 0, make(chan bool)\n\tgo func() { n++; done <- true }()\n\tn++\n\t<-done\n}\n"
+
+func racyModule(t *testing.T) string {
+	t.Helper()
+	if !hasCCompiler() {
+		t.Skip("the race detector needs a C compiler")
+	}
+	root := t.TempDir()
+	writeMiniModule(t, root, "package demo\n")
+	writeFile(t, filepath.Join(root, "sub", "a_test.go"), racyTest)
+	return root
+}
+
+func TestModuleThatOnlyHasABrokenFileIsNotClean(t *testing.T) {
+	root := t.TempDir()
+	writeMiniModule(t, root, "package demo\n\nfunc F( {\n")
+	res, err := RunAnalysis(AnalyzeConfig{Root: root, Work: t.TempDir(), Vet: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(newFindings(res.Findings)) != 1 || !strings.Contains(notesOf(res), errNoCompile.Error()) {
+		t.Fatalf("got %+v %q", res.Findings, res.Skipped)
+	}
+}
+
+func TestRaceIsLocatedWithTrimpath(t *testing.T) {
+	root := racyModule(t)
+	t.Setenv("GOFLAGS", "-trimpath")
+	res, err := RunAnalysis(AnalyzeConfig{Root: root, Work: t.TempDir(), Race: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Findings) != 1 || res.Findings[0].File != "sub/a_test.go" {
+		t.Fatalf("got %+v %q", res.Findings, res.Skipped)
+	}
+}
+
+func TestRaceIsLocatedWithARelativeRoot(t *testing.T) {
+	root := racyModule(t)
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(root); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chdir(wd) }()
+	res, err := RunAnalysis(AnalyzeConfig{Root: ".", Work: t.TempDir(), Race: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Findings) != 1 || res.Findings[0].File != "sub/a_test.go" {
+		t.Fatalf("got %+v %q", res.Findings, res.Skipped)
+	}
+}
+
+// Findings in the part that was dropped would look new against such a base.
+func TestOutputPastTheLimitIsNotAFinishedRun(t *testing.T) {
+	root := racyModule(t)
+	writeFile(t, filepath.Join(root, "zz", "z_test.go"), "package zz\n\nimport (\n\t\"fmt\"\n\t\"strings\"\n\t\"testing\"\n)\n\nfunc TestLoud(t *testing.T) {\n\tfmt.Println(strings.Repeat(\"x\", 9<<20))\n\tt.Fail()\n}\n")
+	rows, err := runRace(root, Module{Dir: ".", Path: "example.com/demo"}, time.Now().Add(time.Minute))
+	if len(rows) != 1 || !errors.Is(err, errOutputCut) {
+		t.Fatalf("got %+v err %v", rows, err)
+	}
+}
+
+// The test starts itself again as the check, so that the check can be ended.
+func TestSignalEndsTheToolToo(t *testing.T) {
+	if pidFile := os.Getenv("ALLOCWATCH_TEST_PIDFILE"); pidFile != "" {
+		_ = runTool(filepath.Dir(pidFile), time.Now().Add(time.Minute), nil, os.Stdout, os.Stderr,
+			"sh", "-c", "echo $$ > pid.tmp && mv pid.tmp "+filepath.Base(pidFile)+" && exec sleep 47")
+		return
+	}
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestSignalEndsTheToolToo$")
+	cmd.Env = append(os.Environ(), "ALLOCWATCH_TEST_PIDFILE="+pidFile)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	var pid int
+	for end := time.Now().Add(20 * time.Second); pid == 0 && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		raw, _ := os.ReadFile(pidFile)
+		pid, _ = strconv.Atoi(strings.TrimSpace(string(raw)))
+	}
+	if pid == 0 {
+		_ = cmd.Process.Kill()
+		t.Fatal("the tool did not start")
+	}
+	defer func() { _ = syscall.Kill(pid, syscall.SIGKILL) }()
+	_ = cmd.Process.Signal(syscall.SIGTERM)
+	_ = cmd.Wait()
+	if st := cmd.ProcessState.Sys().(syscall.WaitStatus); !st.Signaled() || st.Signal() != syscall.SIGTERM {
+		t.Errorf("the check should end by the signal: %v", cmd.ProcessState)
+	}
+	for end := time.Now().Add(5 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(20 * time.Millisecond) {
+		if raw, _ := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat"); strings.Contains(string(raw), ") Z ") {
+			break // ended, and nothing has collected it yet
+		}
+		if time.Now().After(end) {
+			t.Fatal("the tool is still running")
+		}
 	}
 }

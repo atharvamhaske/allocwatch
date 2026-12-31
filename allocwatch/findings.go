@@ -107,7 +107,7 @@ func (c *Change) diff(base, head []Finding) []Finding {
 	seen := map[string]int{}
 	named := map[string]bool{}
 	for _, f := range base {
-		f = c.moved(f)
+		f = c.moved(sanitizeFinding(f))
 		seen[f.stableKey()]++
 		for _, name := range f.Match {
 			named[name] = true
