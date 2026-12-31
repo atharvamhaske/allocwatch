@@ -126,7 +126,7 @@ npm install
 npm run dev
 ```
 
-It is a Next.js app that builds to plain files. `npm run build` writes them to `web/dist`. You can host that folder anywhere that serves files, including under a sub path.
+It is a Next.js app that builds to plain files. `npm run build` writes them to `web/dist`. You can host that folder anywhere that serves files, including under a sub path. Only `404.html` needs the site at the root of its host, because it is shown at any address.
 
 ## Keep the history
 
@@ -147,6 +147,8 @@ export ALLOCWATCH_TOKEN=awt_...
 CHAINGUARD_BASE_REVISION=$(git rev-parse HEAD^) bash allocwatch/run.sh
 ```
 
+If either variable is missing, the check does not upload and says nothing about it. A failed upload is a warning in the log and never changes the result.
+
 ### Host it for free
 
 `render.yaml` runs the server on Render's free plan. Koyeb's free plan works the same way: build the `Dockerfile`, expose port 8080, and check `/healthz`. These hosts give no shell, so set `ALLOCWATCH_REPO` and `ALLOCWATCH_REPO_TOKEN` instead of running `repo add`. Make a token with `echo "awt_$(openssl rand -hex 8)_$(openssl rand -hex 32)"`. The server adds that repository at start.
@@ -156,11 +158,9 @@ Free plans have no disk. Each restart or deploy starts with an empty history, an
 `web/wrangler.jsonc` puts the web app on Cloudflare Workers. Paths under `/api/` go to the server set in `BACKEND_ORIGIN`, so the browser needs no CORS:
 
 ```bash
-cd web && npm run build
+cd web && npm install && npm run build
 npx wrangler deploy --var BACKEND_ORIGIN:https://your-server.onrender.com
 ```
-
-If either variable is missing, the check does not upload and says nothing about it. A failed upload is a warning in the log and never changes the result.
 
 ![Allocations of one benchmark over eight runs](docs/history_1280.png)
 
@@ -236,7 +236,7 @@ checks:
 | `GET /api/v1/repos/{owner}/{name}/history?package=&benchmark=&limit=` | `allocs/op` and `B/op` of one benchmark for each run, oldest first. |
 | `GET /healthz` | `200` when the database answers. |
 
-An upload needs `Authorization: Bearer <token>` and `Content-Type: application/json`. Errors are `401` for the token, `413` over 2 MiB, `415` for another content type, and `422` when the report does not match schema 1 or schema 2.
+An upload needs `Authorization: Bearer <token>` and `Content-Type: application/json`. Errors are `401` for the token, `408` when the report takes too long to arrive, `413` over 2 MiB, `415` for another content type, and `422` when the report does not match schema 1 or schema 2.
 
 ### Run it without Docker
 
@@ -290,7 +290,7 @@ The cost is that it skips any package with its own `TestMain`. The log names eac
 
 ## Try the failure
 
-`demo/` is a small HTTP handler with one benchmark and one test. To plant a regression, change `Encode` in `demo/handler.go` to this and commit it:
+`demo/` is a small HTTP handler with one benchmark and one test. To plant a regression, replace everything after the `p := ...` line of `Encode` in `demo/handler.go` with this, add `"fmt"` to the imports, and commit it:
 
 ```go
 raw, _ := json.Marshal(p)
@@ -306,7 +306,7 @@ go func() {
 
 The test still passes. AllocWatch fails on the allocations, on the goroutine, and on the `fmt.Sprintf` that staticcheck reports as S1025.
 
-To plant a static analysis failure, add this to `Encode` instead, and leave the allocations alone:
+To plant a static analysis failure, add this to `Encode` instead, with the same import, and leave the allocations alone:
 
 ```go
 fmt.Printf("%d", p.Name)
@@ -341,7 +341,7 @@ and call `language.Parse` from `Encode`. govulncheck reports `GO-2021-0113`. Res
 (cd allocwatch && go test ./...)
 (cd allocwatch && go test -race ./...)
 (cd server && go test ./...)
-(cd web && npm run lint && npm run build)
+(cd web && npm install && npm run lint && npm run build)
 chainctl checks validate .
 ```
 
