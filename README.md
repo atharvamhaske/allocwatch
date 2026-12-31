@@ -126,7 +126,7 @@ npm install
 npm run dev
 ```
 
-It is a Next.js app that builds to plain files. `npm run build` writes them to `web/dist`. You can host that folder anywhere that serves files, including under a sub path.
+It is a Next.js app that builds to plain files. `npm run build` writes them to `web/dist`. You can host that folder anywhere that serves files, including under a sub path. Only `404.html` needs the site at the root of its host, because it is shown at any address.
 
 ## Keep the history
 
