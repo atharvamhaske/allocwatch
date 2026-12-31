@@ -26,10 +26,11 @@ const (
 // Limits on what one report can hold. They are far above what a real run
 // writes and keep one upload from creating a huge number of rows.
 const (
-	maxRows     = 5000
-	maxSites    = 20
-	maxHints    = 50
-	maxSteps    = 200
+	maxRows  = 5000
+	maxSites = 20
+	maxHints = 50
+	// Every leaked package adds a step, so this cannot be lower than maxRows.
+	maxSteps = maxRows
 	// The check caps old findings at 2,000 and sends every new one.
 	maxFindings = 5000
 	maxName     = 1024

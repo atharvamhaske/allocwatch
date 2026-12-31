@@ -12,18 +12,20 @@ import (
 )
 
 var (
-	ErrNotFound = errors.New("not found")
-	ErrExists   = errors.New("already exists")
+	ErrNotFound  = errors.New("not found")
+	ErrExists    = errors.New("already exists")
+	ErrTokenUsed = errors.New("the token belongs to another repository")
 )
 
 // Store is everything the server needs from a database. SQLite is the only
 // implementation today. Another one needs its own migrations and must pass the
 // tests in this package.
 type Store interface {
-	// CreateRepo returns ErrExists when the name is taken.
+	// CreateRepo returns ErrExists when the name is taken, and ErrTokenUsed when
+	// another repository has the token.
 	CreateRepo(ctx context.Context, name string, cred Credential) error
 	// SetCredential replaces the token of a repository. The old one stops
-	// working at once.
+	// working at once. It returns ErrTokenUsed like CreateRepo.
 	SetCredential(ctx context.Context, name string, cred Credential) error
 	// CredentialByID finds the repository a token id belongs to.
 	CredentialByID(ctx context.Context, tokenID string) (repoID int64, repo string, hash []byte, err error)

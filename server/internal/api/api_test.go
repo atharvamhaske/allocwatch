@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"allocwatch/server/internal/store"
 )
@@ -306,6 +307,30 @@ func TestBodyLimits(t *testing.T) {
 	f.h.ServeHTTP(w, r)
 	if w.Code != http.StatusRequestEntityTooLarge || endless.n.Load() > 2*MaxReportBytes {
 		t.Fatalf("endless body: status %d after %d bytes", w.Code, endless.n.Load())
+	}
+}
+
+func TestSlowUploadTimesOut(t *testing.T) {
+	f := newFixture(t)
+	srv := httptest.NewUnstartedServer(f.h)
+	srv.Config.ReadTimeout = 200 * time.Millisecond
+	srv.Start()
+	defer srv.Close()
+	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	fmt.Fprintf(conn, "POST /api/v1/reports HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer %s\r\n"+
+		"Content-Type: application/json\r\nContent-Length: 5000\r\n\r\n{\"schema\":", f.token)
+	res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	body, _ := io.ReadAll(res.Body)
+	if res.StatusCode != http.StatusRequestTimeout || bytes.Contains(body, []byte("127.0.0.1")) {
+		t.Fatalf("%d %s", res.StatusCode, body)
 	}
 }
 

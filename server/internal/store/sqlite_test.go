@@ -83,6 +83,53 @@ func TestCredentials(t *testing.T) {
 	}
 }
 
+func TestATokenBelongsToOneRepository(t *testing.T) {
+	ctx, s := context.Background(), open(t)
+	addRepo(t, s, "acme/api")
+	addRepo(t, s, "acme/web")
+	used := Credential{ID: "id-acme/api", Hash: []byte("x")}
+	if err := s.CreateRepo(ctx, "acme/new", used); !errors.Is(err, ErrTokenUsed) {
+		t.Fatalf("create with a used token: %v", err)
+	}
+	if err := s.CreateRepo(ctx, "acme/api", used); !errors.Is(err, ErrExists) {
+		t.Fatalf("create again with the same token: %v", err)
+	}
+	if err := s.SetCredential(ctx, "acme/web", used); !errors.Is(err, ErrTokenUsed) {
+		t.Fatalf("rotate to a used token: %v", err)
+	}
+}
+
+func TestConcurrentOpenOfANewFile(t *testing.T) {
+	for range 40 {
+		path := filepath.Join(t.TempDir(), "test.db")
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Go(func() {
+				s, err := OpenSQLite(context.Background(), path)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				s.Close()
+			})
+		}
+		wg.Wait()
+	}
+}
+
+func TestWritersQueueAndHonorTheContext(t *testing.T) {
+	s := open(t)
+	repo, doc := addRepo(t, s, "acme/api"), sample(t, 15)
+	s.writing <- struct{}{}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if _, _, err := s.AddRun(ctx, repo, doc); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a queued write: %v", err)
+	}
+	<-s.writing
+	addRun(t, s, repo, doc)
+}
+
 func TestRepoNames(t *testing.T) {
 	s := open(t)
 	for _, name := range []string{"", "acme", "acme/", "/api", "acme/api/x", "acme/..", "../api", "a b/c", "acme/'; DROP TABLE runs;--", "acme/a\n"} {

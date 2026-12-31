@@ -57,7 +57,8 @@ func TestRepoCommands(t *testing.T) {
 	if err := run(ctx, []string{"repo", "list", "-db", db}, &out, io.Discard); err != nil || out.String() != "acme/api\t0 runs\n" {
 		t.Fatalf("list: %v %q", err, out.String())
 	}
-	for _, args := range [][]string{nil, {"nope"}, {"repo"}, {"repo", "nope", "-db", db}, {"repo", "add", "-db", db}, {"repo", "rotate", "-db", db, "acme/none"}} {
+	for _, args := range [][]string{nil, {"nope"}, {"repo"}, {"repo", "nope", "-db", db}, {"repo", "add", "-db", db}, {"repo", "rotate", "-db", db, "acme/none"},
+		{"repo", "add", "-db", db, "acme/web", "-db", "other.db"}, {"repo", "list", "-db", db, "x"}, {"serve", "x", "-db", db}} {
 		if err := run(ctx, args, io.Discard, io.Discard); err == nil {
 			t.Errorf("%v should fail", args)
 		}
@@ -133,6 +134,9 @@ func TestRepoFromEnv(t *testing.T) {
 	_, name, hash, err := st.CredentialByID(ctx, secondCred.ID)
 	if err != nil || name != "acme/api" || !bytes.Equal(hash, secondCred.Hash) {
 		t.Fatalf("got %q %v", name, err)
+	}
+	if err := repoFromEnv(ctx, st, "acme/renamed", second); !errors.Is(err, store.ErrTokenUsed) {
+		t.Fatalf("token of another repository: %v", err)
 	}
 	if repos, err := st.ListRepos(ctx); err != nil || len(repos) != 1 {
 		t.Fatalf("repos: %v %v", repos, err)

@@ -29,6 +29,9 @@ var migrations embed.FS
 type SQLite struct {
 	db  *sql.DB
 	now func() time.Time
+	// writing holds one value while a transaction runs. SQLite allows one writer
+	// and makes the others poll, and in a burst some of them run out of time.
+	writing chan struct{}
 }
 
 var _ Store = (*SQLite)(nil)
@@ -55,8 +58,8 @@ func OpenSQLite(ctx context.Context, path string) (*SQLite, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &SQLite{db: db, now: time.Now}
-	if err := s.migrate(ctx); err != nil {
+	s := &SQLite{db: db, now: time.Now, writing: make(chan struct{}, 1)}
+	if err := s.migrateWhenFree(ctx); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("migrate database: %w", err)
 	}
@@ -65,6 +68,33 @@ func OpenSQLite(ctx context.Context, path string) (*SQLite, error) {
 
 func (s *SQLite) Close() error                   { return s.db.Close() }
 func (s *SQLite) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
+
+// migrateWhenFree waits for another process that opens the same new file. The
+// switch to WAL mode can report a busy database without waiting for busy_timeout.
+func (s *SQLite) migrateWhenFree(ctx context.Context) error {
+	for stop := time.Now().Add(busyWait); ; {
+		err := s.migrate(ctx)
+		if code := errorCode(err); code&0xff != sqlite3.SQLITE_BUSY || time.Now().After(stop) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+const busyWait = 5 * time.Second
+
+// errorCode is the SQLite result code of an error, or zero.
+func errorCode(err error) int {
+	var sqlErr *sqlite.Error
+	if errors.As(err, &sqlErr) {
+		return sqlErr.Code()
+	}
+	return 0
+}
 
 func (s *SQLite) migrate(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -116,6 +146,12 @@ func (s *SQLite) applyMigration(ctx context.Context, version int, text string) e
 }
 
 func (s *SQLite) tx(ctx context.Context, fn func(*sql.Tx) error) error {
+	select {
+	case s.writing <- struct{}{}:
+		defer func() { <-s.writing }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -135,15 +171,22 @@ func (s *SQLite) CreateRepo(ctx context.Context, name string, cred Credential) e
 	}
 	_, err := s.db.ExecContext(ctx, `INSERT INTO repos (name, token_id, token_hash, created_at) VALUES (?, ?, ?, ?)`,
 		name, cred.ID, cred.Hash, s.stamp())
-	var sqlErr *sqlite.Error
-	if errors.As(err, &sqlErr) && sqlErr.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE {
-		return ErrExists
+	if errorCode(err) != sqlite3.SQLITE_CONSTRAINT_UNIQUE {
+		return err
 	}
-	return err
+	if _, err := s.repoID(ctx, name); errors.Is(err, ErrNotFound) {
+		return ErrTokenUsed
+	} else if err != nil {
+		return err
+	}
+	return ErrExists
 }
 
 func (s *SQLite) SetCredential(ctx context.Context, name string, cred Credential) error {
 	res, err := s.db.ExecContext(ctx, `UPDATE repos SET token_id = ?, token_hash = ? WHERE name = ?`, cred.ID, cred.Hash, name)
+	if errorCode(err) == sqlite3.SQLITE_CONSTRAINT_UNIQUE {
+		return ErrTokenUsed
+	}
 	if err != nil {
 		return err
 	}

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"os"
 	"strconv"
 
 	"allocwatch/server/internal/report"
@@ -71,6 +72,9 @@ func (s *Server) postReport(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.As(err, &tooBig):
 		writeError(w, http.StatusRequestEntityTooLarge, "the report is larger than 2 MiB")
+		return
+	case errors.Is(err, os.ErrDeadlineExceeded):
+		writeError(w, http.StatusRequestTimeout, "the report took too long to arrive")
 		return
 	case errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, io.EOF):
 		writeError(w, http.StatusUnprocessableEntity, "the report is empty or cut short")
