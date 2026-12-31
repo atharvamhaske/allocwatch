@@ -68,10 +68,31 @@ const config = {
           from: { opacity: "0" },
           to: { opacity: "1" },
         },
+        rise: {
+          from: { opacity: "0", transform: "translateY(12px)" },
+          to: { opacity: "1", transform: "translateY(0)" },
+        },
+        pop: {
+          from: { opacity: "0", transform: "scale(0.9)" },
+          to: { opacity: "1", transform: "scale(1)" },
+        },
+        wipe: {
+          from: { clipPath: "inset(0 100% 0 0)" },
+          to: { clipPath: "inset(0 0 0 0)" },
+        },
+        extend: {
+          from: { transform: "translateX(-100%)" },
+          to: { transform: "translateX(0)" },
+        },
       },
       animation: {
         "fade-up": "fade-up 250ms cubic-bezier(0.23, 1, 0.32, 1) both",
         fade: "fade 150ms ease both",
+        // For the landing page, which people see once. App screens use the two above.
+        rise: "rise 600ms cubic-bezier(0.23, 1, 0.32, 1) both",
+        pop: "pop 300ms cubic-bezier(0.23, 1, 0.32, 1) both",
+        wipe: "wipe 600ms cubic-bezier(0.77, 0, 0.175, 1) both",
+        extend: "extend 600ms cubic-bezier(0.77, 0, 0.175, 1) both",
       },
     },
   },
