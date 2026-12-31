@@ -51,12 +51,6 @@ var reportTemplate = template.Must(template.New("report").Funcs(template.FuncMap
 			M    MetricJS
 		}{name, m}
 	},
-	"label": func(verdict string) string {
-		if verdict == "ok" {
-			return "no change"
-		}
-		return verdict
-	},
 }).Parse(reportHTML))
 
 // writeHTML writes the report as one file that opens without a network.

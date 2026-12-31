@@ -125,3 +125,11 @@ func TestHTMLShowsUnmeasuredBenchmarks(t *testing.T) {
 		t.Error("everything was measured")
 	}
 }
+
+func TestHTMLDoesNotCallAnImprovementNoChange(t *testing.T) {
+	better := MetricJS{Base: ptr(16), Head: ptr(10)}
+	page := renderHTML(t, Document{Verdict: "pass", Benchmarks: []BenchJS{{Name: "BenchmarkEncode", Verdict: "ok", Allocs: better, Bytes: better}}})
+	if strings.Contains(page, "no change") || !strings.Contains(page, `<span class="verdict ok">ok</span>`) {
+		t.Error("16 to 10 allocs/op is shown as no change")
+	}
+}
