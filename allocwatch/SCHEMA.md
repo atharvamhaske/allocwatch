@@ -64,13 +64,13 @@ Three analyzers are matched differently:
 
 ## Skipped row
 
-`package` is the import path, or empty when the row is about the whole run. `reason` says what was not measured, such as a package that does not build on base a benchmark that failed, or a package that the time budget did not reach.
+`package` is the import path, or empty when the row is about the whole run. `reason` says what was not measured, such as a package that does not build on base, a benchmark that failed, or a package that the time budget did not reach.
 
 A missing or broken analyzer is listed in `skipped` with a reason that starts with `Skipped:`. That never fails the check. If an analyzer did not finish on base, head findings that base might also have are left out of `findings`, and the reason names the module and says how many: `Skipped: vet: example.com/app: 2 findings not compared, because base did not finish: some packages did not compile`.
 
 ## gofunc
 
-`gofunc.steps` lists a title, a CLI command, an MCP tool call, and a lab URL. A passing run has no steps.
+`gofunc.steps` lists a title, a CLI command, an MCP tool call, and a lab URL. A passing run has no steps, and a report holds at most 200.
 
 - A regressed benchmark gets an `inspect` step for each saved profile. AllocWatch profiles at most ten benchmarks per run. `file` is a path on the machine that ran the check.
 - A leaked package gets a `trace` step. Its directory is the module root, because gofunc copies that directory before it runs.

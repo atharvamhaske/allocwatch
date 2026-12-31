@@ -127,6 +127,10 @@ func writeList(w io.Writer, title string, rows []string) {
 		return
 	}
 	fmt.Fprintf(w, "\n%s\n\n", title)
+	writeRows(w, rows)
+}
+
+func writeRows(w io.Writer, rows []string) {
 	for _, row := range rows[:min(len(rows), maxListed)] {
 		fmt.Fprintf(w, "- %s\n", row)
 	}
@@ -333,9 +337,11 @@ func WriteReport(w io.Writer, in ReportInput) (bool, error) {
 	fmt.Fprintln(w, "::sandbox-summary::")
 	if failed {
 		fmt.Fprintf(w, "### AllocWatch: %d regression(s)\n\n", len(findings))
-		for _, line := range findings {
-			fmt.Fprintf(w, "- %s\n", codeSpan(line))
+		rows := make([]string, len(findings))
+		for i, line := range findings {
+			rows[i] = codeSpan(line)
 		}
+		writeRows(w, rows)
 		fmt.Fprintln(w)
 		var fix []string
 		if slices.ContainsFunc(cmps, BenchCompare.Failed) {

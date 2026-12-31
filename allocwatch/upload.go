@@ -16,9 +16,10 @@ import (
 )
 
 const (
-	uploadPath    = "/api/v1/reports"
-	uploadTimeout = 15 * time.Second
-	maxUpload     = 2 << 20
+	uploadPath = "/api/v1/reports"
+	maxUpload  = 2 << 20
+	// A server on a free plan sleeps when idle and takes about a minute to start.
+	uploadTimeout = 90 * time.Second
 )
 
 // cmdUpload sends one JSON report to an AllocWatch server. The token comes
@@ -53,10 +54,16 @@ func uploadReport(server, file, token string) (string, error) {
 	if token != "" && !tokenChars.MatchString(token) {
 		return "", errors.New("ALLOCWATCH_TOKEN has characters a bearer token cannot have")
 	}
-	body, err := os.ReadFile(file)
+	raw, err := os.ReadFile(file)
 	if err != nil {
 		return "", err
 	}
+	// The file is indented for people. The server's limit is better spent on rows.
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, raw); err != nil {
+		return "", fmt.Errorf("%s is not a JSON report: %w", file, err)
+	}
+	body := compact.Bytes()
 	if len(body) > maxUpload {
 		return "", fmt.Errorf("report is %d bytes, and the server accepts %d", len(body), maxUpload)
 	}
@@ -86,6 +93,9 @@ func uploadReport(server, file, token string) (string, error) {
 		Error string `json:"error"`
 	}
 	_ = json.Unmarshal(reply, &out)
+	if res.StatusCode < 300 && len(reply) > 0 && out.ID < 1 {
+		return "", fmt.Errorf("server answered %d without a run id, so it may not be an AllocWatch server", res.StatusCode)
+	}
 	switch res.StatusCode {
 	case http.StatusCreated:
 		return fmt.Sprintf("uploaded run %d for %s", out.ID, oneLine(out.Repo, 200)), nil
