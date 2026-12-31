@@ -1,10 +1,12 @@
 package demo
 
 import (
+	"bytes"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"strconv"
+	"sync"
+	"sync/atomic"
 )
 
 // Payload is the JSON body written by Encode.
@@ -13,20 +15,21 @@ type Payload struct {
 	N    int    `json:"n"`
 }
 
-var sent = make(chan int)
+var (
+	buffers = sync.Pool{New: func() any { return new(bytes.Buffer) }}
+	sent    atomic.Int64
+)
 
-// Encode writes a small JSON payload with its Content-Length, and reports the
-// size of each response on sent.
+// Encode writes a small JSON payload with its Content-Length, and adds the
+// size of each response to sent.
 func Encode(w http.ResponseWriter, r *http.Request) {
 	p := Payload{Name: "allocwatch", N: 7}
-	raw, _ := json.Marshal(p)
-	body := make([]byte, len(raw))
-	copy(body, raw)
-	text := fmt.Sprintf("%s", body)
+	body := buffers.Get().(*bytes.Buffer)
+	defer buffers.Put(body)
+	body.Reset()
+	_ = json.NewEncoder(body).Encode(p)
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Content-Length", strconv.Itoa(len(text)))
-	_, _ = w.Write([]byte(text))
-	go func() {
-		sent <- len(text)
-	}()
+	w.Header().Set("Content-Length", strconv.Itoa(body.Len()))
+	n, _ := w.Write(body.Bytes())
+	sent.Add(int64(n))
 }
