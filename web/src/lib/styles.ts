@@ -14,7 +14,7 @@ export const link = [
   focusRing,
 ].join(" ");
 
-export const kicker = "text-[10px] uppercase tracking-[0.08em] text-faint";
+export const kicker = "text-[11px] uppercase tracking-[0.08em] text-faint";
 
 export const h2 =
   "text-balance text-[27px] font-medium leading-[1.2] tracking-[-1.3px] text-ink sm:text-[34px]";
@@ -34,6 +34,8 @@ export const buttonVariants = cva(
     "transition-[transform,background-color,border-color,color] duration-150 ease-out",
     press,
     focusRing,
+    // A press already shows, so the phone's own tap flash and text selection only get in the way.
+    "touch-manipulation select-none [-webkit-tap-highlight-color:transparent]",
     "disabled:pointer-events-none disabled:opacity-50",
   ],
   {
@@ -61,6 +63,8 @@ export const buttonVariants = cva(
 
 export const fieldVariants = cva([
   "min-h-10 rounded-lg border border-line bg-paper px-3 text-[13px] text-ink placeholder:text-faint",
+  // Safari on a phone zooms the page into a field with smaller text than this.
+  "[@media(pointer:coarse)]:text-[16px]",
   "transition-colors hover:border-key-line",
   "outline-none focus-visible:border-accent focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-accent",
 ]);

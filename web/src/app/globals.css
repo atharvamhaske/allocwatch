@@ -33,3 +33,26 @@
     color: theme("colors.ink");
   }
 }
+
+/* What InView plays when it scrolls into sight. Nothing hides for reduced motion, for print, or without scripts. */
+@layer components {
+  @media screen and (prefers-reduced-motion: no-preference) {
+    [data-view="waiting"] .view-pop {
+      opacity: 0;
+      transform: scale(0.9);
+    }
+    [data-view="shown"] .view-pop {
+      transition:
+        opacity 300ms theme("transitionTimingFunction.out"),
+        transform 300ms theme("transitionTimingFunction.out");
+    }
+    [data-view="waiting"] .view-wipe {
+      clip-path: inset(-16px 100% -16px -16px);
+    }
+    [data-view="shown"] .view-wipe {
+      /* Past the edges, so the focus ring is not cut. */
+      clip-path: inset(-16px);
+      transition: clip-path 600ms theme("transitionTimingFunction.in-out");
+    }
+  }
+}

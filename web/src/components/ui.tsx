@@ -11,7 +11,16 @@ export function Wordmark({ className }: { className?: string }) {
   );
 }
 
-export function Shell({ current, children }: { current?: "report" | "history"; children: ReactNode }) {
+export function Shell({
+  current,
+  wide = false,
+  children,
+}: {
+  current?: "report" | "history";
+  /** Room for two columns, which the landing page needs. */
+  wide?: boolean;
+  children: ReactNode;
+}) {
   return (
     <div className="min-h-screen px-3 sm:px-8">
       <a
@@ -20,12 +29,14 @@ export function Shell({ current, children }: { current?: "report" | "history"; c
       >
         Skip to content
       </a>
-      <div className="mx-auto flex min-h-screen max-w-[800px] flex-col border-x border-line">
-        <header className="flex h-16 shrink-0 items-center justify-between border-b border-line px-5 sm:h-[72px] sm:px-11">
+      <div
+        className={cn("mx-auto flex min-h-screen flex-col border-x border-line", wide ? "max-w-[1080px]" : "max-w-[800px]")}
+      >
+        <header className="flex h-16 shrink-0 items-center justify-between border-b border-line px-5 max-[359px]:pr-3 sm:h-[72px] sm:px-11">
           <a href="./" aria-label="AllocWatch home" className={cn(link, "hover:no-underline")}>
             <Wordmark className="text-[15px] tracking-[-0.4px]" />
           </a>
-          <nav aria-label="Main" className="flex items-center gap-4 text-[13px] sm:gap-5">
+          <nav aria-label="Main" className="flex items-center gap-4 whitespace-nowrap text-[13px] max-[359px]:gap-3 sm:gap-5">
             <a href="./#how" className={cn(link, "hidden sm:inline")}>
               How it works
             </a>
@@ -36,7 +47,7 @@ export function Shell({ current, children }: { current?: "report" | "history"; c
             >
               History
             </a>
-            <ButtonLink href="report.html" size="sm" aria-current={current === "report" ? "page" : undefined}>
+            <ButtonLink href="report.html" variant="secondary" size="sm" className="max-[359px]:px-2.5" aria-current={current === "report" ? "page" : undefined}>
               Open a report
             </ButtonLink>
           </nav>
@@ -104,8 +115,6 @@ export function Loading({ what }: { what: string }) {
   );
 }
 
-const verdictText: Record<string, string> = { ok: "no change" };
-
 export function VerdictLabel({ verdict, className }: { verdict: string; className?: string }) {
   const bad = verdict === "regressed" || verdict === "leaked" || verdict === "fail";
   return (
@@ -113,7 +122,7 @@ export function VerdictLabel({ verdict, className }: { verdict: string; classNam
       className={cn("inline-flex items-center gap-1.5 whitespace-nowrap", bad ? "text-accent" : "text-faint", className)}
     >
       <span aria-hidden className={cn("h-1.5 w-1.5 rounded-[1px]", bad ? "bg-accent" : "bg-rest")} />
-      {verdictText[verdict] ?? verdict}
+      {verdict}
     </span>
   );
 }
