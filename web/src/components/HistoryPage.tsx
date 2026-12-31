@@ -1,5 +1,7 @@
-import type { ReactNode } from "react";
-import { NoServerError } from "../lib/api";
+"use client";
+
+import { Fragment, useState, type ReactNode } from "react";
+import { NoServerError, NotFoundError } from "../lib/api";
 import { body, pageTitle } from "../lib/styles";
 import { cn } from "../lib/utils";
 import { Button, ButtonLink } from "./button";
@@ -17,7 +19,26 @@ export function HistoryPage({ back, title, intro, children }: { back?: ReactNode
   );
 }
 
+/** Lets a long name break after a separator instead of inside a word. */
+export function RepoName({ repo }: { repo: string }) {
+  return repo.split(/(?<=[/._])/).map((part, i) => (
+    <Fragment key={i}>
+      {i > 0 ? <wbr /> : null}
+      {part}
+    </Fragment>
+  ));
+}
+
 export function Failure({ error, retry }: { error: Error; retry: () => void }) {
+  return (
+    <div className="animate-fade">
+      <FailureNotice error={error} retry={retry} />
+    </div>
+  );
+}
+
+function FailureNotice({ error, retry }: { error: Error; retry: () => void }) {
+  const [retried, setRetried] = useState<Error | null>(null);
   if (error instanceof NoServerError) {
     return (
       <Notice
@@ -36,16 +57,37 @@ export function Failure({ error, retry }: { error: Error; retry: () => void }) {
       </Notice>
     );
   }
+  if (error instanceof NotFoundError) {
+    return (
+      <Notice
+        title="The server does not have this"
+        action={
+          <ButtonLink href="history.html" variant="secondary" size="sm">
+            See all repositories
+          </ButtonLink>
+        }
+      >
+        <p role="alert">The address may be cut short, or it may belong to another server.</p>
+      </Notice>
+    );
+  }
   return (
     <Notice
       title="This did not load"
       action={
-        <Button variant="secondary" size="sm" onClick={retry}>
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => {
+            setRetried(error);
+            retry();
+          }}
+        >
           Try again
         </Button>
       }
     >
-      <p role="alert">{error.message}</p>
+      <p role="alert">{retried === error ? "Trying again." : error.message}</p>
     </Notice>
   );
 }
