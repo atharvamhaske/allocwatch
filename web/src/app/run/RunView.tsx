@@ -35,34 +35,32 @@ function RunPage({ repo, id }: { repo: string; id: number }) {
     }
   }, [data]);
 
-  const back = (
-    <a className={link} href={repoHref(repo)}>
-      {repo}
-    </a>
-  );
   const failed = error ?? opened.problem;
-  if (failed) {
-    return (
-      <HistoryPage back={back} title={`Run ${id}`}>
-        <Failure error={failed} retry={retry} />
-      </HistoryPage>
-    );
-  }
-  if (!opened.report) {
-    return (
-      <HistoryPage back={back} title={`Run ${id}`}>
-        <Loading what="the report" />
-      </HistoryPage>
-    );
-  }
   return (
     <>
+      {/* The same bar in every state, so it holds still when the report arrives. */}
       <div className="flex min-h-14 items-center gap-2 border-b border-line px-5 py-2 font-mono text-[12px] text-faint sm:px-11">
-        <span className="min-w-0 truncate">{back}</span>
+        <span className="min-w-0 truncate">
+          <a className={link} href={repoHref(repo)}>
+            {repo}
+          </a>
+        </span>
         <span aria-hidden>/</span>
         <span className="shrink-0">run {id}</span>
       </div>
-      <ReportBody report={opened.report} />
+      {failed ? (
+        <HistoryPage title={`Run ${id}`}>
+          <Failure error={failed} retry={retry} />
+        </HistoryPage>
+      ) : opened.report ? (
+        <div className="animate-fade-up motion-reduce:animate-fade">
+          <ReportBody report={opened.report} />
+        </div>
+      ) : (
+        <div className="px-5 pb-10 sm:px-11">
+          <Loading what="the report" />
+        </div>
+      )}
     </>
   );
 }
