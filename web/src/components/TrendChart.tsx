@@ -73,7 +73,8 @@ export function TrendChart({
 
   return (
     <div>
-      <div className="flex min-h-10 flex-wrap items-center gap-x-5 gap-y-1 text-[13px]">
+      {/* Always two lines on a phone and one above that, so the page does not move with the picked run. */}
+      <div className="grid h-10 grid-cols-[1fr_auto] items-center gap-x-5 whitespace-nowrap text-[12px] leading-5 sm:flex sm:text-[13px]">
         <span className="font-mono text-ink">
           {hrefFor ? (
             <a className={cn(link, "underline")} href={hrefFor(at.runId)}>
@@ -84,8 +85,8 @@ export function TrendChart({
           )}{" "}
           <span className="text-faint">{shortSha(at.headSha)}</span>
         </span>
-        <span className="font-mono tabular-nums text-ink">
-          {formatNumber(at.head)} {unit} <span className="text-faint">base {formatNumber(at.base)}</span>
+        <span className="col-span-2 row-start-2 font-mono tabular-nums text-ink">
+          {formatNumber(at.head)} <span className="max-[359px]:hidden">{unit}</span> <span className="text-faint">base {formatNumber(at.base)}</span>
         </span>
         <VerdictLabel verdict={at.verdict} />
       </div>

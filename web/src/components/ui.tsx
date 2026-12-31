@@ -32,11 +32,11 @@ export function Shell({
       <div
         className={cn("mx-auto flex min-h-screen flex-col border-x border-line", wide ? "max-w-[1080px]" : "max-w-[800px]")}
       >
-        <header className="flex h-16 shrink-0 items-center justify-between border-b border-line px-5 sm:h-[72px] sm:px-11">
+        <header className="flex h-16 shrink-0 items-center justify-between border-b border-line px-5 max-[359px]:pr-3 sm:h-[72px] sm:px-11">
           <a href="./" aria-label="AllocWatch home" className={cn(link, "hover:no-underline")}>
             <Wordmark className="text-[15px] tracking-[-0.4px]" />
           </a>
-          <nav aria-label="Main" className="flex items-center gap-4 text-[13px] sm:gap-5">
+          <nav aria-label="Main" className="flex items-center gap-4 whitespace-nowrap text-[13px] max-[359px]:gap-3 sm:gap-5">
             <a href="./#how" className={cn(link, "hidden sm:inline")}>
               How it works
             </a>
@@ -47,7 +47,7 @@ export function Shell({
             >
               History
             </a>
-            <ButtonLink href="report.html" variant="secondary" size="sm" aria-current={current === "report" ? "page" : undefined}>
+            <ButtonLink href="report.html" variant="secondary" size="sm" className="max-[359px]:px-2.5" aria-current={current === "report" ? "page" : undefined}>
               Open a report
             </ButtonLink>
           </nav>
