@@ -334,3 +334,16 @@ func TestRaceSiteDropsClosureNumbersOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestOldFindingInARenamedFileWithALongPath(t *testing.T) {
+	dir := strings.Repeat("a-long-folder-name/", 30)
+	c := &Change{to: map[string]string{dir + "old.go": "new.go", "short.go": dir + "new.go"}}
+	for from, to := range c.to {
+		f := Finding{File: from, Line: 3, Analyzer: "vet", Rule: "printf", Message: "bad format"}
+		moved := f
+		moved.File = to
+		if got := c.diff([]Finding{f}, []Finding{moved}); got[0].Status != "existing" {
+			t.Errorf("a finding that moved from a path of %d bytes to one of %d is %q", len(from), len(to), got[0].Status)
+		}
+	}
+}
