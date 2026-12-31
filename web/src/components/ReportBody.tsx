@@ -1,6 +1,6 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useId, useMemo, useState, type ReactNode } from "react";
 import { formatChange, formatNumber, plural, shortSha } from "../lib/format";
-import { headline, type BenchRow, type Metric, type Report } from "../lib/report";
+import { headline, type BenchRow, type GofuncStep, type Metric, type Report } from "../lib/report";
 import { body, fieldVariants, focusRing, link, pageTitle, press } from "../lib/styles";
 import { cn } from "../lib/utils";
 import { Command } from "./Command";
@@ -68,12 +68,12 @@ function Summary({ report }: { report: Report }) {
           </span>
         ))}
       </h1>
-      {report.verdict === "skipped" ? <p className={cn(body, "mt-4")}>{report.skipped[0]?.reason}</p> : null}
+      {report.verdict === "skipped" ? <p className={cn(body, "mt-4 break-words")}>{report.skipped[0]?.reason}</p> : null}
       <dl className="mt-8 grid grid-cols-2 gap-x-6 gap-y-5 border-t border-line pt-6 sm:grid-cols-4">
         {facts.map(([label, value]) => (
           <div key={label} className="min-w-0">
             <dt className="text-[12px] text-faint">{label}</dt>
-            <dd className="mt-1 font-mono text-[12.5px] leading-[1.5] text-ink">{value}</dd>
+            <dd className="mt-1 break-words font-mono text-[12.5px] leading-[1.5] text-ink">{value}</dd>
           </div>
         ))}
       </dl>
@@ -90,9 +90,10 @@ function Commit({ repoUrl, sha }: { repoUrl: string; sha: string }) {
   );
 }
 
+/** The place moves under the name when they do not fit side by side, so a long path cannot squeeze the name. */
 function ItemHead({ name, place }: { name: string; place: ReactNode }) {
   return (
-    <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
+    <div className="flex flex-col gap-1 sm:flex-row sm:flex-wrap sm:items-baseline sm:justify-between sm:gap-x-4">
       <h3 className="min-w-0 break-words font-mono text-[15px] font-medium text-ink">{name}</h3>
       <span className="min-w-0 break-words font-mono text-[12px] text-faint">{place}</span>
     </div>
@@ -115,13 +116,13 @@ function Regression({ report, row }: { report: Report; row: BenchRow }) {
       {row.sites.length > 0 ? (
         <div className="mt-7">
           <h4 className="text-[13px] font-medium text-ink">New allocations per op, by function</h4>
-          <ul className="mt-2.5">
+          <ul className="mt-2.5 grid grid-cols-[minmax(34px,max-content)_minmax(0,1fr)] gap-x-2">
             {row.sites.map((site) => (
               <li
                 key={site.function}
-                className="grid grid-cols-[34px_minmax(0,1fr)] gap-2 border-t border-line py-2 font-mono text-[12.5px]"
+                className="col-span-2 grid grid-cols-subgrid border-t border-line py-2 font-mono text-[12.5px]"
               >
-                <span className="tabular-nums text-accent">+{site.allocs}</span>
+                <span className="tabular-nums text-accent">+{formatNumber(site.allocs)}</span>
                 <span className="break-words text-ink">{site.function}</span>
               </li>
             ))}
@@ -163,7 +164,7 @@ function BenchTable({ report }: { report: Report }) {
           onChange={(event) => setQuery(event.target.value)}
           placeholder="Filter by name"
           aria-label="Filter benchmarks by name"
-          className={cn(fieldVariants(), "w-full sm:w-[180px]")}
+          className={cn(fieldVariants(), "w-full text-[16px] sm:w-[180px] sm:text-[13px]")}
         />
         <label className="flex min-h-10 cursor-pointer items-center gap-2 text-[13px] text-muted">
           <input
@@ -252,11 +253,14 @@ function BenchTable({ report }: { report: Report }) {
 function Change({ metric }: { metric: Metric }) {
   const change = formatChange(metric);
   return (
-    <span className="whitespace-nowrap font-mono tabular-nums text-ink">
+    <span className="font-mono tabular-nums text-ink">
       {change ? (
         <>
-          {formatNumber(metric.base)} → {formatNumber(metric.head)}
-          <span className={cn("ml-1.5 sm:ml-0 sm:block sm:text-[12px]", metric.failed ? "text-accent" : "text-faint")}>
+          <span className="whitespace-nowrap">{formatNumber(metric.base)} →</span>{" "}
+          <span className="whitespace-nowrap">{formatNumber(metric.head)}</span>{" "}
+          <span
+            className={cn("whitespace-nowrap sm:block sm:text-[12px]", metric.failed ? "text-accent" : "text-faint")}
+          >
             {change}
           </span>
         </>
@@ -294,6 +298,8 @@ function SortHead({
           "inline-flex min-h-8 items-center gap-1 rounded-sm transition-[transform,color] duration-150 ease-out hover:text-ink",
           press,
           focusRing,
+          // The arrow goes on the inside, so the label lines up with the numbers under it.
+          right && "flex-row-reverse",
           active ? "text-ink" : "text-faint",
         )}
       >
@@ -353,12 +359,12 @@ function Goroutines({ report }: { report: Report }) {
             key={row.package}
             className="flex flex-col gap-1 border-t border-line py-3 text-[13px] sm:flex-row sm:items-baseline sm:justify-between sm:gap-6"
           >
-            <span className="min-w-0 break-words font-mono text-ink">{row.package}</span>
-            <span className="flex shrink-0 items-baseline gap-5">
+            <span className="min-w-0 break-words font-mono text-ink sm:flex-1">{row.package}</span>
+            <span className="flex min-w-0 items-baseline gap-5 sm:max-w-[60%]">
               {row.verdict === "skipped" ? (
-                <span className="text-faint">{row.reason}</span>
+                <span className="min-w-0 break-words leading-[1.6] text-faint">{row.reason}</span>
               ) : (
-                <span className="font-mono tabular-nums text-ink">
+                <span className="whitespace-nowrap font-mono tabular-nums text-ink">
                   {formatNumber(row.baseDelta)} → {formatNumber(row.headDelta)}
                 </span>
               )}
@@ -376,7 +382,7 @@ function NextSteps({ report }: { report: Report }) {
     <Section title="What to do next">
       <ul className="mt-6 grid gap-2.5">
         {report.hints.map((hint) => (
-          <li key={hint} className={cn(body, "grid grid-cols-[14px_minmax(0,1fr)] text-[14px] leading-[1.7]")}>
+          <li key={hint} className={cn(body, "grid grid-cols-[14px_minmax(0,1fr)] break-words text-[14px] leading-[1.7]")}>
             <span aria-hidden className="mt-[9px] h-1.5 w-1.5 rounded-[1px] bg-rest" />
             {hint}
           </li>
@@ -394,23 +400,45 @@ function NextSteps({ report }: { report: Report }) {
           </p>
           <div className="mt-5 grid gap-7">
             {report.steps.map((step) => (
-              <div key={step.title} className="min-w-0">
-                <Command title={step.title} text={step.cli} />
-                {step.note ? <p className="mt-2.5 text-[13px] leading-[1.6] text-faint">{step.note}</p> : null}
-                <div className="mt-2.5 flex flex-wrap items-start gap-x-5 gap-y-2 text-[13px]">
-                  <a className={link} href={step.openUrl}>
-                    Open the viewer
-                  </a>
-                  <details className="min-w-0 open:w-full">
-                    <summary className={cn(link, "inline cursor-pointer")}>MCP call</summary>
-                    <Command className="mt-3" title={`${step.mcp.tool} arguments`} text={JSON.stringify(step.mcp.arguments, null, 2)} />
-                  </details>
-                </div>
-              </div>
+              <Step key={step.title} step={step} />
             ))}
           </div>
         </>
       ) : null}
     </Section>
+  );
+}
+
+/** The call opens under both controls, so the one that was clicked stays under the pointer. */
+function Step({ step }: { step: GofuncStep }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  return (
+    <div className="min-w-0">
+      <Command title={step.title} text={step.cli} />
+      {step.note ? <p className="mt-2.5 text-[13px] leading-[1.6] text-faint">{step.note}</p> : null}
+      <div className="mt-2.5 flex flex-wrap items-start gap-x-5 gap-y-2 text-[13px]">
+        <a className={link} href={step.openUrl}>
+          Open the viewer
+        </a>
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={open ? id : undefined}
+          onClick={() => setOpen(!open)}
+          className={link}
+        >
+          {open ? "Hide MCP call" : "Show MCP call"}
+        </button>
+      </div>
+      {open ? (
+        <div
+          id={id}
+          className="mt-3 translate-y-0 transition-[transform,opacity] duration-200 ease-out [@starting-style]:opacity-0 motion-safe:[@starting-style]:-translate-y-1"
+        >
+          <Command title={`${step.mcp.tool} arguments`} text={JSON.stringify(step.mcp.arguments, null, 2)} />
+        </div>
+      ) : null}
+    </div>
   );
 }

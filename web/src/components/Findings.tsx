@@ -8,6 +8,13 @@ import { Section } from "./ui";
 // Old findings start folded from this many, so they do not push the benchmarks away.
 const FOLD_FROM = 6;
 
+// The rows settle in from the summary. A browser without ::details-content opens them at once.
+const reveal = [
+  "[&::details-content]:opacity-0 open:[&::details-content]:opacity-100",
+  "motion-safe:[&::details-content]:-translate-y-1 motion-safe:open:[&::details-content]:translate-y-0",
+  "[&::details-content]:transition-[transform,opacity] [&::details-content]:duration-200 [&::details-content]:ease-out",
+];
+
 const analyzers = [
   ["vet", "go vet"],
   ["staticcheck", "staticcheck"],
@@ -34,7 +41,7 @@ export function Findings({ report }: { report: Report }) {
         </div>
       ) : null}
       {old.length > 0 ? (
-        <details className="group mt-10" open={old.length < FOLD_FROM}>
+        <details className={cn("group mt-10", reveal)} open={old.length < FOLD_FROM}>
           <summary
             className={cn(
               "flex cursor-pointer list-none items-baseline gap-4 rounded-sm pb-3 [&::-webkit-details-marker]:hidden",
@@ -43,7 +50,7 @@ export function Findings({ report }: { report: Report }) {
           >
             <h3 className="text-[16px] font-medium text-ink">Already on base</h3>
             <span className="ml-auto shrink-0 text-[13px] text-faint">{plural(old.length, "finding")}</span>
-            <span className="w-8 shrink-0 text-right text-[13px] text-ink underline-offset-4 group-hover:underline">
+            <span className="w-9 shrink-0 text-right text-[13px] text-ink underline-offset-4 group-hover:underline">
               <span className="group-open:hidden">Show</span>
               <span className="hidden group-open:inline">Hide</span>
             </span>

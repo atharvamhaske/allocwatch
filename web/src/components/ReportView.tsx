@@ -9,33 +9,45 @@ import { cn } from "../lib/utils";
 
 type Opened = { name: string; report: Report };
 
+/** Each rejected file is a new object, so the same message twice in a row still shows and is read out again. */
+type Rejected = { text: string; id: number };
+
 export function ReportView({ initial = null }: { initial?: Opened | null }) {
   const [opened, setOpened] = useState(initial);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Rejected | null>(null);
   const [dragging, setDragging] = useState(false);
   const input = useRef<HTMLInputElement>(null);
 
   const show = useCallback((next: Opened) => {
-    setError("");
+    setError(null);
     setOpened(next);
     window.scrollTo(0, 0);
     document.getElementById("main")?.focus({ preventScroll: true });
   }, []);
 
+  const reject = useCallback((text: string) => setError((last) => ({ text, id: (last?.id ?? 0) + 1 })), []);
+
   // A file that cannot be read leaves the current report on the page.
   const openFile = useCallback(
     async (file: File) => {
       if (file.size > MAX_REPORT_BYTES) {
-        setError(`${file.name} is larger than 2 MiB, which is the limit for a report.`);
+        reject(`${file.name} is larger than 2 MiB, which is the limit for a report.`);
+        return;
+      }
+      let text: string;
+      try {
+        text = await file.text();
+      } catch {
+        reject(`The browser could not read ${file.name}. Choose the report.json that the check wrote.`);
         return;
       }
       try {
-        show({ name: file.name, report: parseReport(await file.text()) });
+        show({ name: file.name, report: parseReport(text) });
       } catch (err) {
-        setError(err instanceof Error ? err.message : "The browser could not read that file.");
+        reject((err as Error).message);
       }
     },
-    [show],
+    [show, reject],
   );
 
   // The whole window takes the drop. Without this, a near miss makes the
@@ -84,6 +96,11 @@ export function ReportView({ initial = null }: { initial?: Opened | null }) {
     />
   );
   const choose = () => input.current?.click();
+  // The button goes away with the message, so the focus needs a place to go.
+  const dismiss = () => {
+    setError(null);
+    document.getElementById("main")?.focus({ preventScroll: true });
+  };
 
   if (opened) {
     return (
@@ -91,19 +108,35 @@ export function ReportView({ initial = null }: { initial?: Opened | null }) {
         {picker}
         <div
           className={cn(
-            "flex min-h-14 items-center justify-between gap-4 border-b px-5 py-2 transition-colors sm:px-11",
+            "border-b bg-canvas px-5 transition-colors sm:px-11",
             dragging ? "border-accent" : "border-line",
+            // The drop and its error can happen far down a long report.
+            (dragging || error) && "sticky top-0 z-10",
           )}
         >
-          <p className="min-w-0 truncate font-mono text-[12px] text-faint">
-            {dragging ? "Drop to open this report" : opened.name}
-          </p>
-          <Button variant="quiet" size="xs" className="-mr-2.5 shrink-0" onClick={choose}>
-            Open another
-          </Button>
+          <div className="flex min-h-14 items-center justify-between gap-4 py-2">
+            <p
+              title={dragging ? undefined : opened.name}
+              className={cn("min-w-0 truncate font-mono text-[12px]", dragging ? "text-accent" : "text-faint")}
+            >
+              {dragging ? "Drop to open this report" : opened.name}
+            </p>
+            <Button variant="quiet" size="xs" className="-mr-2.5 shrink-0" onClick={choose}>
+              Open another
+            </Button>
+          </div>
+          {error ? (
+            <div className="flex items-start justify-between gap-4 pb-4">
+              <Problem key={error.id} className="min-w-0">
+                {error.text}
+              </Problem>
+              <Button variant="quiet" size="xs" className="-mr-2.5 -mt-1.5 shrink-0" onClick={dismiss}>
+                Dismiss
+              </Button>
+            </div>
+          ) : null}
         </div>
-        {error ? <Problem className="mx-5 mt-5 sm:mx-11">{error}</Problem> : null}
-        <div key={`${opened.name} ${opened.report.generatedAt}`} className={cn(opened !== initial && "animate-fade")}>
+        <div key={`${opened.name} ${opened.report.generatedAt}`} className={cn(opened !== initial && "animate-fade-up motion-reduce:animate-fade")}>
           <ReportBody report={opened.report} />
         </div>
       </>
@@ -137,7 +170,11 @@ export function ReportView({ initial = null }: { initial?: Opened | null }) {
             Download the sample
           </a>
         </div>
-        {error ? <Problem className="mt-6">{error}</Problem> : null}
+        {error ? (
+          <Problem key={error.id} className="mt-6">
+            {error.text}
+          </Problem>
+        ) : null}
       </div>
       <p className="mt-4 text-[13px] text-faint">Accepts AllocWatch schema 1 and 2 JSON, up to 2 MiB.</p>
     </section>
@@ -146,7 +183,7 @@ export function ReportView({ initial = null }: { initial?: Opened | null }) {
 
 function Problem({ className, children }: { className?: string; children: ReactNode }) {
   return (
-    <p role="alert" className={cn("animate-fade border-l-2 border-accent pl-3 text-[14px] leading-[1.6] text-ink", className)}>
+    <p role="alert" className={cn("animate-fade break-words border-l-2 border-accent pl-3 text-[14px] leading-[1.6] text-ink", className)}>
       {children}
     </p>
   );
