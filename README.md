@@ -140,6 +140,19 @@ export ALLOCWATCH_TOKEN=awt_...
 CHAINGUARD_BASE_REVISION=$(git rev-parse HEAD^) bash allocwatch/run.sh
 ```
 
+### Host it for free
+
+`render.yaml` runs the server on Render's free plan. Koyeb's free plan works the same way: build the `Dockerfile`, expose port 8080, and check `/healthz`. These hosts give no shell, so set `ALLOCWATCH_REPO` and `ALLOCWATCH_REPO_TOKEN` instead of running `repo add`. Make a token with `echo "awt_$(openssl rand -hex 8)_$(openssl rand -hex 32)"`. The server adds that repository at start.
+
+Free plans have no disk. Each restart or deploy starts with an empty history, and Render stops the server after 15 minutes without requests. The next request waits about a minute for it to start.
+
+`web/wrangler.jsonc` puts the web app on Cloudflare Workers. Paths under `/api/` go to the server set in `BACKEND_ORIGIN`, so the browser needs no CORS:
+
+```bash
+cd web && npm run build
+npx wrangler deploy --var BACKEND_ORIGIN:https://your-server.onrender.com
+```
+
 If either variable is missing, the check does not upload and says nothing about it. A failed upload is a warning in the log and never changes the result.
 
 ![Allocations of one benchmark over eight runs](docs/history_1280.png)

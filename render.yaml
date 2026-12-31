@@ -1,0 +1,20 @@
+# Render Blueprint for the AllocWatch server on the free plan.
+# The free plan has no disk, so the SQLite file is new after every restart or
+# deploy. ALLOCWATCH_REPO_TOKEN lets the server add its repository again at start.
+services:
+  - type: web
+    name: allocwatch-api
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /healthz
+    autoDeploy: false
+    envVars:
+      - key: PORT
+        value: "8080"
+      - key: ALLOCWATCH_REPO
+        value: atharvamhaske/allocwatch-demo
+      - key: ALLOCWATCH_REPO_TOKEN
+        sync: false
