@@ -1,6 +1,11 @@
 package main
 
-import "testing"
+import (
+	"flag"
+	"path/filepath"
+	"strings"
+	"testing"
+)
 
 func run(pkg, name string, allocs, bytes float64) BenchRun {
 	s := Sample{Allocs: allocs, Bytes: bytes}
@@ -203,5 +208,47 @@ func TestUnsettledPutsAllocsFirst(t *testing.T) {
 	got := unsettled([]BenchCompare{{Name: "steady"}, {Name: "bytes", Bytes: up}, {Name: "allocs", Allocs: up}, {Name: "both", Allocs: up, Bytes: up}})
 	if len(got) != 3 || got[0].Name != "allocs" || got[1].Name != "both" || got[2].Name != "bytes" {
 		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestCompareIsExactAtTheThreshold(t *testing.T) {
+	th := DefaultThresholds()
+	th.AllocsPct = 7
+	if got := CompareRuns([]BenchRun{run("p", "BenchmarkX", 100, 0)}, []BenchRun{run("p", "BenchmarkX", 107, 0)}, th)[0]; got.Failed() {
+		t.Errorf("a rise of exactly 7%% is not over 7%%: %+v", got.Allocs)
+	}
+	if got := CompareRuns([]BenchRun{run("p", "BenchmarkX", 100, 0)}, []BenchRun{run("p", "BenchmarkX", 108, 0)}, th)[0]; !got.Failed() {
+		t.Errorf("8%% is over 7%%: %+v", got.Allocs)
+	}
+}
+
+// Time can run out in the middle of the second measurement. Its few samples cannot
+// fail a benchmark, so they must not replace a rise that is already settled.
+func TestShortSecondMeasurementKeepsAFailure(t *testing.T) {
+	flags := func(first int, again int) ReportInput {
+		dir := t.TempDir()
+		lines := func(name, result string, n int, extra ...string) *string {
+			text := "pkg: example.com/app\n" + strings.Repeat("BenchmarkDo \t 100\t 5 ns/op\t "+result+"\n", n) + strings.Join(extra, "")
+			path := filepath.Join(dir, name)
+			writeFile(t, path, text)
+			return &path
+		}
+		fs := flag.NewFlagSet("", flag.ContinueOnError)
+		cf := addCompareFlags(fs)
+		// allocs/op is steady. One stray B/op sample asks for a second look.
+		cf.baseBench = lines("base", "0 B/op\t 0 allocs/op", first)
+		cf.headBench = lines("head", "128 B/op\t 1 allocs/op", first-1, "BenchmarkDo \t 100\t 5 ns/op\t 900 B/op\t 1 allocs/op\n")
+		cf.baseAgain = lines("base.again", "0 B/op\t 0 allocs/op", again)
+		cf.headAgain = lines("head.again", "128 B/op\t 1 allocs/op", again)
+		in, err := cf.load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return in
+	}
+	for _, again := range []int{0, 1, 2, 3, 10} {
+		if got := flags(5, again).compare()[0]; !got.Allocs.Failed {
+			t.Errorf("%d samples in the second measurement: %+v", again, got)
+		}
 	}
 }

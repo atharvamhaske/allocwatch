@@ -213,8 +213,10 @@ func modulePathFromGoMod(text string) string {
 
 func lookupLoc(locs []BenchLoc, pkg, name string) (BenchLoc, bool) {
 	want := parentBenchName(name)
+	// nameTwins adds the folder to a path that two packages share.
+	path, dir, twin := strings.Cut(strings.TrimSuffix(pkg, ")"), " (")
 	for _, loc := range locs {
-		if loc.Package == pkg && loc.Name == want {
+		if loc.Name == want && (loc.Package == pkg || twin && loc.Package == path && dirOfFile(loc.File) == dir) {
 			return loc, true
 		}
 	}

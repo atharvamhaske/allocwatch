@@ -78,7 +78,26 @@ func ScanRepo(root string) ([]Module, error) {
 		}
 		mods = append(mods, m)
 	}
+	nameTwins(mods)
 	return mods, nil
+}
+
+// nameTwins adds the folder to the name of packages that share an import path, as
+// in "example (a)". Results go by that name, and two modules can have the same path.
+func nameTwins(mods []Module) {
+	uses := map[string]int{}
+	for _, m := range mods {
+		for _, p := range m.Packages {
+			uses[p.ImportPath]++
+		}
+	}
+	for _, m := range mods {
+		for i, p := range m.Packages {
+			if uses[p.ImportPath] > 1 {
+				m.Packages[i].ImportPath = fmt.Sprintf("%s (%s)", p.ImportPath, p.Dir)
+			}
+		}
+	}
 }
 
 func findModuleDirs(root string) ([]string, error) {

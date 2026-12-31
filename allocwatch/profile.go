@@ -117,11 +117,12 @@ func runMemProfile(root string, b BenchJS, iter int, out string, stop time.Time)
 	// -memprofile makes go test keep the test binary in the package directory.
 	args = append(args[:1:1], append([]string{"-vet=off", "-o", bin.Name()}, args[1:]...)...)
 	cmd := exec.CommandContext(ctx, "go", args...)
-	stopWholeGroup(cmd)
 	cmd.Dir = pkgDir
 	cmd.Env = append(os.Environ(), "GOWORK="+goWorkFor(root, pkgDir))
-	if text, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("%w: %s", err, lastBytes(string(text), 300))
+	var text bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &text, &text
+	if err := runGroup(cmd); err != nil {
+		return fmt.Errorf("%w: %s", err, lastBytes(text.String(), 300))
 	}
 	raw, err := os.ReadFile(out)
 	if err != nil {

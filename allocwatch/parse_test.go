@@ -139,6 +139,15 @@ func TestParseBenchmarksThatPrint(t *testing.T) {
 	}
 }
 
+func TestParseIgnoresNumbersThatAreNotFinite(t *testing.T) {
+	in := "pkg: example.com/demo\nBenchmarkEncode-8 \t 500\t NaN ns/op\t 512 B/op\t 3 allocs/op\n" +
+		"BenchmarkEncode-8 \t 500\t 7 ns/op\t NaN B/op\t 3 allocs/op\n"
+	runs, err := ParseBenchOutput(strings.NewReader(in), 8)
+	if err != nil || len(runs) != 1 || !slices.Equal(runs[0].Samples, []Sample{{Iterations: 500, Allocs: 3, Bytes: 512}}) {
+		t.Errorf("got %+v, %v", runs, err)
+	}
+}
+
 func TestFailures(t *testing.T) {
 	head := "BenchmarkOk-4   \t 10\t 5 ns/op\t 0 B/op\t 0 allocs/op\n" +
 		"BenchmarkA/x-4 \t--- FAIL: BenchmarkA/x-4\n    a_test.go:9: no\n--- FAIL: BenchmarkA\n--- FAIL: BenchmarkNew\n--- FAIL: BenchmarkSize-1024-4\n--- FAIL: BenchmarkBoth\n"
@@ -151,5 +160,13 @@ func TestFailures(t *testing.T) {
 	}
 	if got, _ := failures(nil, []byte(base), "BenchmarkCrash", "BenchmarkCrash", 4); len(got) != 1 || got[0].Base != "failed" {
 		t.Errorf("it crashed on both sides: %v", got)
+	}
+}
+
+func TestParseKeepsThePackageWhenABenchmarkPrintsOne(t *testing.T) {
+	in := "pkg: example.com/demo\nBenchmarkEncode-8 \t\n  pkg: other\n     500\t      2314 ns/op\t     512 B/op\t       3 allocs/op\n"
+	runs, err := ParseBenchOutput(strings.NewReader(in), 8)
+	if err != nil || len(runs) != 1 || runs[0].Package != "example.com/demo" {
+		t.Errorf("got %+v, %v", runs, err)
 	}
 }

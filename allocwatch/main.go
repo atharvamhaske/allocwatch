@@ -8,6 +8,7 @@ import (
 	"go/build"
 	"os"
 	"os/exec"
+	"os/signal"
 	"regexp"
 	"slices"
 	"strconv"
@@ -244,6 +245,8 @@ func (f compareFlags) load() (ReportInput, error) {
 	if in.HeadRecheck, err = loadBenchFile(*f.headAgain, *f.procs); err != nil {
 		return in, err
 	}
+	in.BaseRecheck = fullRechecks(in.BaseBench, in.BaseRecheck)
+	in.HeadRecheck = fullRechecks(in.HeadBench, in.HeadRecheck)
 	in.Notes, err = loadNotes(*f.notes)
 	return in, err
 }
@@ -312,17 +315,26 @@ func cmdLimit(args []string) (int, error) {
 	cmd := exec.Command(args[1], args[2:]...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := cmd.Start(); err != nil {
+	// Ending only the script that started this must end the command too.
+	go func(parent int) {
+		for os.Getppid() == parent {
+			time.Sleep(200 * time.Millisecond)
+		}
+		_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
+	}(os.Getppid())
+	timedOut := make(chan struct{})
+	var timer *time.Timer
+	err = runWithSignals(cmd, func() {
+		timer = time.AfterFunc(time.Duration(seconds)*time.Second, func() {
+			close(timedOut)
+			_ = cmd.Process.Signal(syscall.SIGQUIT)
+			time.AfterFunc(quitGrace, func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
+		})
+	})
+	if timer == nil {
 		return 2, err
 	}
-	timedOut := make(chan struct{})
-	timer := time.AfterFunc(time.Duration(seconds)*time.Second, func() {
-		close(timedOut)
-		_ = cmd.Process.Signal(syscall.SIGQUIT)
-		time.AfterFunc(quitGrace, func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
-	})
-	defer timer.Stop()
-	err = cmd.Wait()
+	timer.Stop()
 	select {
 	case <-timedOut:
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
@@ -334,6 +346,42 @@ func cmdLimit(args []string) (int, error) {
 		return 1, nil
 	}
 	return 0, err
+}
+
+// runWithSignals runs a command that has a process group of its own. A signal that
+// ends allocwatch does not reach that group, so it kills the group first and is
+// then obeyed. started runs once the command does.
+func runWithSignals(cmd *exec.Cmd, started func()) error {
+	stop := make(chan os.Signal, 1)
+	for _, sig := range []os.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP} {
+		if !signal.Ignored(sig) {
+			signal.Notify(stop, sig)
+		}
+	}
+	defer signal.Stop(stop)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	started()
+	done, caught := make(chan struct{}), make(chan struct{})
+	defer close(done)
+	go func() {
+		select {
+		case sig := <-stop:
+			close(caught)
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			signal.Reset(sig)
+			_ = syscall.Kill(os.Getpid(), sig.(syscall.Signal))
+		case <-done:
+		}
+	}()
+	err := cmd.Wait()
+	select {
+	case <-caught:
+		select {} // the signal ends the program
+	default:
+		return err
+	}
 }
 
 // limitExit is the exit code for a command that ran out of time, as in timeout(1).
@@ -455,8 +503,9 @@ func parseNonNeg(text, name string) (float64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("%s: %w", name, err)
 	}
-	if v < 0 {
-		return 0, fmt.Errorf("%s must be >= 0", name)
+	// The history server takes no larger number. NaN fails both comparisons.
+	if !(v >= 0 && v <= 1e18) {
+		return 0, fmt.Errorf("%s must be a number from 0 to 1e18", name)
 	}
 	return v, nil
 }

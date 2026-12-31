@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -111,7 +112,9 @@ func ParseBenchOutput(r io.Reader, procs int) ([]BenchRun, error) {
 		if line == "" {
 			continue
 		}
-		if strings.HasPrefix(line, "pkg: ") {
+		// Only the runner writes this at the start of a line. A benchmark can print
+		// one with spaces in front.
+		if strings.HasPrefix(sc.Text(), "pkg: ") {
 			pkg = strings.TrimSpace(strings.TrimPrefix(line, "pkg: "))
 			pending = ""
 			continue
@@ -175,14 +178,14 @@ func parseBenchLine(line string) (string, Sample, bool) {
 		switch fields[i] {
 		case "allocs/op":
 			v, err := strconv.ParseFloat(fields[i-1], 64)
-			if err != nil {
+			if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
 				return "", Sample{}, false
 			}
 			sample.Allocs = v
 			sawAllocs = true
 		case "B/op":
 			v, err := strconv.ParseFloat(fields[i-1], 64)
-			if err != nil {
+			if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
 				return "", Sample{}, false
 			}
 			sample.Bytes = v
@@ -192,7 +195,11 @@ func parseBenchLine(line string) (string, Sample, bool) {
 			if err != nil {
 				return "", Sample{}, false
 			}
-			sample.Ns = v
+			// b.ReportMetric can set NaN. JSON has no such number, and this one is
+			// only for show.
+			if !math.IsNaN(v) && !math.IsInf(v, 0) {
+				sample.Ns = v
+			}
 		}
 	}
 	if !sawAllocs || !sawBytes {

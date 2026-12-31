@@ -84,7 +84,8 @@ const (
 // needs head to be above base in nearly every pair of samples.
 func compareMetric(metric string, baseSamples, headSamples []float64, pct, minAbs float64) MetricChange {
 	ch := displayMetric(metric, median(baseSamples), median(headSamples))
-	if ch.Delta <= 0 || ch.Delta < minAbs || (ch.PctKnown && ch.Pct <= pct) {
+	// ch.Pct is rounded: 7 of 100 comes out above 7.
+	if ch.Delta <= 0 || ch.Delta < minAbs || (ch.PctKnown && ch.Delta*100 <= pct*ch.Base) {
 		return ch
 	}
 	spread := math.Max(
@@ -100,6 +101,18 @@ func compareMetric(metric string, baseSamples, headSamples []float64, pct, minAb
 			formatNumber(slices.Min(headSamples)), formatNumber(slices.Max(headSamples)))
 	}
 	return ch
+}
+
+// fullRechecks drops a second measurement that was cut short and has too few samples
+// to fail on. It would turn a rise that the first one did confirm into a pass.
+func fullRechecks(first, recheck []BenchRun) []BenchRun {
+	return slices.DeleteFunc(slices.Clone(recheck), func(r BenchRun) bool {
+		if len(r.Samples) < minSamples {
+			return true
+		}
+		at := slices.IndexFunc(first, func(b BenchRun) bool { return b.Key() == r.Key() })
+		return at >= 0 && len(first[at].Samples) >= minNoisySamples && len(r.Samples) < minNoisySamples
+	})
 }
 
 // riseShare is the share of base and head sample pairs where head is higher.

@@ -32,6 +32,9 @@ stored_secret=${ALLOCWATCH_STORED_SECRET:-0}
 # always inside the repository it looks at.
 tool_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 root=$(pwd -P)
+if [ -n "$(git rev-parse --show-prefix 2>/dev/null)" ]; then
+  die "run it from the top folder of the repository. Paths on base would not match from here."
+fi
 tmpdir=${TMPDIR:-/var/tmp}
 case "$tmpdir" in
   /|/var|/usr|/home|/root|"") die "TMPDIR is not a safe temporary directory" ;;
@@ -125,20 +128,30 @@ if [ -n "$repo_url" ]; then
     https://*) ;;
     *) die "ALLOCWATCH_REPO_URL must be an https URL" ;;
   esac
+  repo_host=${repo_url#https://}
+  case "${repo_host%%[/?#]*}" in
+    *@*) die "ALLOCWATCH_REPO_URL must not have a user name or password, because the report shows it" ;;
+  esac
   case "$repo_url" in
     *[[:space:]]*|*\'*|*\"*|*\$*|*\`*|*..*) die "ALLOCWATCH_REPO_URL contains unsafe characters" ;;
   esac
 fi
 mkdir -p "$out_dir"
+# Benchmarks run in the folder of their package, so the path has to be absolute.
+out_dir=$(cd "$out_dir" && pwd)
+# A run that stops early must not leave the report of the run before it.
+rm -f "$out_dir/report.json" "$out_dir/report.html"
 
 case "$count" in
   ''|*[!0-9]*) die "ALLOCWATCH_COUNT must be a positive integer" ;;
 esac
-if [ "$count" -lt 1 ] || [ "$count" -gt 20 ]; then
+if ! [[ "$count" =~ ^0*([1-9]|1[0-9]|20)$ ]]; then
   die "ALLOCWATCH_COUNT must be between 1 and 20"
 fi
-if ! [[ "$benchtime" =~ ^[0-9]+(ns|us|ms|s|m|h|x)$ ]]; then
-  die "ALLOCWATCH_BENCHTIME must look like 200ms, 1s or 100x"
+# bash reads a number that starts with 0 as octal.
+count=${BASH_REMATCH[1]}
+if ! [[ "$benchtime" =~ ^0*[1-9][0-9]*(ns|us|ms|s|m|h|x)$ ]]; then
+  die "ALLOCWATCH_BENCHTIME must be above zero and look like 200ms, 1s or 100x"
 fi
 
 if ! [[ "$budget" =~ ^([1-9][0-9]{0,4})(s|m)$ ]]; then
@@ -146,9 +159,10 @@ if ! [[ "$budget" =~ ^([1-9][0-9]{0,4})(s|m)$ ]]; then
 fi
 budget_s=${BASH_REMATCH[1]}
 [ "${BASH_REMATCH[2]}" = s ] || budget_s=$((budget_s * 60))
-if ! [[ "$leak_slack" =~ ^[0-9]+$ ]]; then
+if ! [[ "$leak_slack" =~ ^0*([0-9]{1,9})$ ]]; then
   die "ALLOCWATCH_GOROUTINE_SLACK must be a whole number"
 fi
+leak_slack=$((10#${BASH_REMATCH[1]}))
 
 base_rev=${CHAINGUARD_BASE_REVISION:-}
 if [ -z "$base_rev" ]; then
@@ -217,7 +231,8 @@ git worktree add --detach "$base_tree" "$base_rev" >/dev/null
 base_scan="$work/base.scan"
 "$bin" scan -root "$base_tree" > "$base_scan" || true
 
-# The check may only reach proxy.golang.org, sum.golang.org, and vuln.go.dev, so
+# The check may only reach proxy.golang.org, storage.googleapis.com (downloads of the
+# proxy), sum.golang.org, and vuln.go.dev, so
 # without a setting of your own there is no fallback to a direct download.
 export GOPROXY=${GOPROXY:-https://proxy.golang.org}
 export GOSUMDB=${GOSUMDB:-sum.golang.org}
@@ -281,6 +296,7 @@ why_no_build() {
 # the static analysis stage, so a printf mistake is a finding and not a failed build.
 # One build gets at most half of the time that is left for all of them. It sets
 # build_late when that was not enough, which says nothing about the code.
+# limit ends with the shell that started it, so exec makes that shell this script.
 build_test() {
   local tree=$1 mod=$2 pkg=$3 vendor=$4 out=$5 log="$work/build.log" rc=0 seconds=$(((build_stop - SECONDS) / 2))
   build_error=""
@@ -295,7 +311,7 @@ build_test() {
   (
     cd "$(in_tree "$tree" "$pkg")" || exit 1
     use_module "$tree" "$mod" "$vendor"
-    "$bin" limit "$seconds" go test -c -vet=off -o "$out" .
+    exec "$bin" limit "$seconds" go test -c -vet=off -o "$out" .
   ) > "$log" 2>&1 < /dev/null || rc=$?
   if [ "$rc" -eq 0 ]; then
     if [ -x "$out" ]; then
@@ -320,6 +336,7 @@ build_test() {
 run_round() {
   local tree=$1 pkg=$2 import=$3 test_bin=$4 seconds=$5 out=$6 rc=0
   shift 6
+  round_bin=$test_bin round_dir=$(in_tree "$tree" "$pkg") round_pattern=${1#-test.bench=}
   [ "$seconds" -ge 1 ] || seconds=1
   intact "$bin" "$test_bin"
   (
@@ -327,7 +344,7 @@ run_round() {
     # Without crash, the stack of a busy goroutine is missing from the dump.
     ulimit -c 0
     export GOTRACEBACK=crash
-    "$bin" limit "$seconds" "$test_bin" -test.run='^$' -test.benchmem -test.cpu="$procs" "$@"
+    exec "$bin" limit "$seconds" "$test_bin" -test.paniconexit0 -test.run='^$' -test.benchmem -test.cpu="$procs" "$@"
   ) > "$work/round.out" 2> "$work/round.err" < /dev/null || rc=$?
   # Name the package after its directory on head, so a renamed module still
   # lines up with base.
@@ -355,6 +372,28 @@ stopped_in() {
         exit
       }
   }' "$work/round.err"
+}
+
+# late_in names the top level benchmark that ran out of time. Now and then go leaves
+# the stack of a busy goroutine out. Then it is the one go printed a name for and no
+# result, or the one after the last result. It is empty when neither is certain.
+late_in() {
+  local name last result list
+  name=$(stopped_in)
+  if [ -z "$name" ]; then
+    last=$(grep -aE '^Benchmark[^[:space:]]* *'$'\t' "$work/round.out" | tail -n 1) || last=""
+    result=$last
+    last=${last%%[[:space:]]*}
+    [ "$procs" -le 1 ] || last=${last%-"$procs"}
+    if [ -n "$last" ] && [[ "$result" != *allocs/op* ]]; then
+      name=${last%%/*}
+    elif [[ "$last" != */* ]]; then
+      intact "$bin" "$round_bin"
+      list=$(cd "$round_dir" && "$bin" limit 10 "$round_bin" -test.list "$round_pattern" 2>/dev/null < /dev/null) || list=""
+      name=$(awk -v last="$last" '/^Benchmark/ { if (last == "" || seen) { print; exit } seen = $0 == last }' <<<"$list")
+    fi
+  fi
+  echo "$name"
 }
 
 # benchmarks_after matches the top level benchmarks that come after the first of
@@ -441,7 +480,7 @@ first_names() {
 # length, so one bad benchmark does not hide the ones after it.
 run_pair() {
   local i=$1 round=$2 seconds=$3 pattern=${4:-.}
-  local import=${imports[$i]} pkg=${pkgs[$i]} hrc=0 brc=0 start=$SECONDS late="" crash="" base_crash="" cuts=() again=0 rest
+  local import=${imports[$i]} pkg=${pkgs[$i]} hrc=0 brc=0 start=$SECONDS late="" base_late="" crash="" base_crash="" cuts=() again=0 rest
   local args=(-test.bench="$pattern" -test.count=1 -test.benchtime="$benchtime")
   run_round "$root" "$pkg" "$import" "$work/bin/$i.head" $((seconds / 2)) "$head_bench" "${args[@]}" || hrc=$?
   if [ "$hrc" -eq 0 ] && [ "$round" -eq 1 ] && [ "$pattern" = . ] && ! grep -aq 'allocs/op' "$work/round.out"; then
@@ -458,7 +497,7 @@ run_pair() {
     [ -z "$crash" ] || cuts+=("$crash")
   fi
   if [ "$hrc" -eq 124 ]; then
-    late=$(stopped_in)
+    late=$(late_in)
     late=${late:-a benchmark}
     cuts+=("$late")
   fi
@@ -470,8 +509,9 @@ run_pair() {
     : > "$work/base.round"
   fi
   if [ "$brc" -eq 124 ]; then
-    late=${late:-$(stopped_in)}
-    cuts+=("$(stopped_in)")
+    base_late=$(late_in)
+    late=${late:-$base_late}
+    cuts+=("$base_late")
   elif [ "$brc" -eq 1 ]; then
     base_crash=$(crashed_in)
     cuts+=("$base_crash")
@@ -521,7 +561,7 @@ run_leak() {
     # The leak run only needs the test binary, so vet stays off here.
     # The stacks need full paths and the goroutines that led to each one.
     export GODEBUG="${GODEBUG:+$GODEBUG,}tracebackancestors=5"
-    "$bin" limit $((seconds + 30)) go test -count=1 -vet=off -trimpath=false -timeout "${seconds}s" -overlay "$work/overlay.json" .
+    exec "$bin" limit $((seconds + 30)) go test -count=1 -vet=off -trimpath=false -timeout "${seconds}s" -overlay "$work/overlay.json" .
   ) > "$log" 2>&1 < /dev/null || rc=$?
   if [ "$rc" -ne 0 ]; then
     if [ "$rc" -eq 124 ] || grep -aq '^panic: test timed out after' "$log"; then
@@ -532,7 +572,8 @@ run_leak() {
     else
       leak_error="tests fail"
     fi
-    { grep -a -e '--- FAIL' -e '^FAIL' -e '^panic:' -e '\.go:[0-9]*:' "$log" || tail -n 10 "$log"; } | head -n 10 | quote_log
+    # grep stops by itself. A head after it would end it, and the check, with SIGPIPE.
+    { grep -a -m 10 -e '--- FAIL' -e '^FAIL' -e '^panic:' -e '\.go:[0-9]*:' "$log" || tail -n 10 "$log"; } | quote_log
     return 0
   fi
   [ -f "$result" ] || { leak_error="tests exit before the count"; return 0; }
