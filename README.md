@@ -6,6 +6,13 @@ The check is named `allocwatch`. On a pull request it shows up as `presubmit / a
 
 This is an early prototype for the WeMakeDevs Checkmate hackathon.
 
+## Live
+
+- Site: https://allocwatch.atharva-9a8.workers.dev
+- History server: https://allocwatch-api.onrender.com
+
+The server runs on Render's free plan, so it sleeps when idle, the first request can take about a minute, and its stored history resets when it restarts.
+
 ![A failed report: one benchmark went from 10 to 16 allocs/op](docs/report_1280.png)
 
 ## What it does
