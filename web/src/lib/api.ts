@@ -40,6 +40,13 @@ export class NoServerError extends Error {
   }
 }
 
+/** The server answered, but it has nothing at this address. */
+export class NotFoundError extends Error {
+  constructor() {
+    super("The server has nothing at this address.");
+  }
+}
+
 export async function getJSON<T>(path: string, signal?: AbortSignal): Promise<T> {
   let res: Response;
   try {
@@ -51,15 +58,17 @@ export async function getJSON<T>(path: string, signal?: AbortSignal): Promise<T>
   // A static host answers with its own HTML page.
   if (!res.headers.get("Content-Type")?.startsWith("application/json")) throw new NoServerError();
   const data: unknown = await res.json();
-  if (!res.ok) {
-    throw new Error(res.status === 404 ? "The server has no such page." : `The server answered ${res.status}.`);
-  }
+  if (res.status === 404) throw new NotFoundError();
+  if (!res.ok) throw new Error(`The server answered ${res.status}.`);
   return data as T;
 }
 
 export type Remote<T> = { data: T | null; error: Error | null; stale: boolean; retry: () => void };
 
-/** Loads one API path. While a new path loads, data keeps the last answer and stale is true. */
+/**
+ * Loads one API path. While a new path loads, data keeps the last answer and stale is true.
+ * During a retry the last error stays, and a second failure is a new Error object.
+ */
 export function useRemote<T>(path: string | null): Remote<T> {
   const [state, setState] = useState<{ path: string | null; data: T | null; error: Error | null }>({
     path: null,
@@ -80,9 +89,6 @@ export function useRemote<T>(path: string | null): Remote<T> {
     return () => abort.abort();
   }, [path, attempt]);
 
-  const retry = useCallback(() => {
-    setState({ path: null, data: null, error: null });
-    setAttempt((n) => n + 1);
-  }, []);
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
   return { data: state.data, error: state.error, stale: state.path !== path, retry };
 }
