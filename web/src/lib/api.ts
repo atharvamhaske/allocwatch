@@ -53,8 +53,10 @@ export async function getJSON<T>(path: string, signal?: AbortSignal): Promise<T>
     res = await fetch(`./api/v1/${path}`, { signal, headers: { Accept: "application/json" } });
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") throw err;
-    throw new NoServerError();
+    throw new Error("The server did not answer.");
   }
+  // A proxy in front of a server that is restarting answers with its own HTML page.
+  if (res.status >= 500) throw new Error(`The server answered ${res.status}.`);
   // A static host answers with its own HTML page.
   if (!res.headers.get("Content-Type")?.startsWith("application/json")) throw new NoServerError();
   const data: unknown = await res.json();
