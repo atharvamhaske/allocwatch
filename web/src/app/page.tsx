@@ -100,7 +100,7 @@ function ResultCard() {
     <figure className="min-w-0">
       <div className={cn(card, "overflow-hidden")}>
         <div className="flex items-center justify-between gap-4 border-b border-line px-5 py-3 font-mono text-[12px]">
-          <span className="min-w-0 truncate text-faint">
+          <span title="presubmit / allocwatch / allocwatch" className="min-w-0 truncate text-faint">
             <span className="hidden min-[420px]:inline">presubmit / allocwatch / </span>allocwatch
           </span>
           <VerdictLabel verdict="fail" />
